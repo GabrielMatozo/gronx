@@ -277,9 +277,19 @@ pub fn gron_values(input: &str) -> Result<Vec<String>, GrustError> {
         if s[0].typ == TokenType::Bare && s[0].text == "json" {
             s.remove(0);
         }
-        // strip the leftover '.' or '['
-        if s[0].typ == TokenType::Dot || s[0].typ == TokenType::LBrace {
-            s.remove(0);
+        // strip the leftover '.' or '[' (if any)
+        if let Some(first) = s.first() {
+            if first.typ == TokenType::Dot || first.typ == TokenType::LBrace {
+                s.remove(0);
+            }
+        }
+        // after stripping the prefixes the statement must still carry a value;
+        // a bare 'json' word would otherwise leave nothing and panic below
+        if s.is_empty() {
+            return Err(GrustError::new(
+                EXIT_PARSE_STATEMENTS,
+                format!("failed to parse '{line}' as gron statement"),
+            ));
         }
         for t in &s {
             match t.typ {
