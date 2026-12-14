@@ -9,6 +9,22 @@ use serde_json::{Map, Value};
 use crate::flatten::Statement;
 use crate::token::{number_to_string, quote_string, Token, TokenType};
 
+/// Maximum nesting depth accepted by `ungron_tokens` / `recursive_merge`.
+///
+/// The recursive implementation would overflow the default 8 MiB thread stack
+/// at a few hundred to a couple of thousand frames depending on optimization.
+/// Rather than crashing, we fail with a clean error once this depth is
+/// exceeded. 512 stays safely below the debug-build overflow point (~700)
+/// while covering real-world JSON nesting.
+pub const MAX_UNGRON_DEPTH: usize = 512;
+
+/// Maximum numeric array index accepted when ungronning.
+///
+/// `json[N]` with a huge `N` would attempt to allocate a `Vec` of `N + 1`
+/// elements (e.g. `json[100000000]` wants ~1.6 GB). We cap it to keep memory
+/// usage bounded (~16 MB for the largest allowed index).
+pub const MAX_ARRAY_INDEX: usize = 1_000_000;
+
 /// Ungron error. Recoverable errors (blank lines, `--` from grep) cause the
 /// line to be ignored; fatal errors stop execution.
 #[derive(Debug)]
@@ -37,7 +53,23 @@ fn fatal(msg: impl Into<String>) -> UngronError {
 /// Corresponds to the original's `ungronTokens`: a path like
 /// `json.a[0]` becomes `{"a": [value]}`, with arrays padded up to the
 /// maximum index.
+///
+/// # Errors
+///
+/// Returns a fatal `UngronError` if the path exceeds [`MAX_UNGRON_DEPTH`],
+/// if a numeric array index overflows or exceeds [`MAX_ARRAY_INDEX`], or if
+/// any token is malformed.
 pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
+    ungron_tokens_depth(ts, 0)
+}
+
+/// Internal recursion that carries the current nesting depth.
+fn ungron_tokens_depth(ts: &[Token], depth: usize) -> Result<Value, UngronError> {
+    if depth > MAX_UNGRON_DEPTH {
+        return Err(fatal(format!(
+            "maximum ungron depth of {MAX_UNGRON_DEPTH} exceeded"
+        )));
+    }
     if ts.is_empty() {
         return Err(UngronError::Recoverable("empty input"));
     }
@@ -56,14 +88,14 @@ pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
     let t = &ts[0];
     match t.typ {
         // leading punctuation (like `.`): skip the token and continue
-        _ if t.is_punct() => ungron_tokens(&ts[1..]),
+        _ if t.is_punct() => ungron_tokens_depth(&ts[1..], depth),
         _ if t.is_value() => {
             let v: Value = serde_json::from_str(&t.text)
                 .map_err(|e| fatal(format!("invalid value `{}` ({e})", t.text)))?;
             Ok(v)
         }
         TokenType::Bare => {
-            let inner = ungron_tokens(&ts[1..])?;
+            let inner = ungron_tokens_depth(&ts[1..], depth + 1)?;
             let mut map = Map::new();
             map.insert(t.text.clone(), inner);
             Ok(Value::Object(map))
@@ -71,7 +103,7 @@ pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
         TokenType::QuotedKey => {
             let key: String = serde_json::from_str(&t.text)
                 .map_err(|e| fatal(format!("invalid quoted key `{}` ({e})", t.text)))?;
-            let inner = ungron_tokens(&ts[1..])?;
+            let inner = ungron_tokens_depth(&ts[1..], depth + 1)?;
             let mut map = Map::new();
             map.insert(key, inner);
             Ok(Value::Object(map))
@@ -81,8 +113,16 @@ pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
                 .text
                 .parse()
                 .map_err(|_| fatal(format!("invalid integer key `{}`", t.text)))?;
-            let inner = ungron_tokens(&ts[1..])?;
-            let mut out = vec![Value::Null; key + 1];
+            if key > MAX_ARRAY_INDEX {
+                return Err(fatal(format!(
+                    "array index {key} is too large (maximum is {MAX_ARRAY_INDEX})"
+                )));
+            }
+            let len = key
+                .checked_add(1)
+                .ok_or_else(|| fatal("array index is too large (overflow)"))?;
+            let inner = ungron_tokens_depth(&ts[1..], depth + 1)?;
+            let mut out = vec![Value::Null; len];
             out[key] = inner;
             Ok(Value::Array(out))
         }
@@ -96,6 +136,15 @@ pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
 /// Objects merge key by key; arrays grow to the larger length and fill
 /// gaps with `null`; scalar values: the second one wins.
 pub fn recursive_merge(a: Value, b: Value) -> Result<Value, UngronError> {
+    recursive_merge_depth(a, b, 0)
+}
+
+fn recursive_merge_depth(a: Value, b: Value, depth: usize) -> Result<Value, UngronError> {
+    if depth > MAX_UNGRON_DEPTH {
+        return Err(fatal(format!(
+            "maximum ungron depth of {MAX_UNGRON_DEPTH} exceeded"
+        )));
+    }
     match &a {
         Value::Object(a_map) => {
             let b_map = b
@@ -108,7 +157,7 @@ pub fn recursive_merge(a: Value, b: Value) -> Result<Value, UngronError> {
                         a_map.insert(k.clone(), vb.clone());
                     }
                     Some(va) => {
-                        let merged = recursive_merge(va.clone(), vb.clone())?;
+                        let merged = recursive_merge_depth(va.clone(), vb.clone(), depth + 1)?;
                         a_map.insert(k.clone(), merged);
                     }
                 }
@@ -127,7 +176,7 @@ pub fn recursive_merge(a: Value, b: Value) -> Result<Value, UngronError> {
                 if *cur == Value::Null {
                     out[k] = vb.clone();
                 } else if *vb != Value::Null {
-                    out[k] = recursive_merge(cur.clone(), vb.clone())?;
+                    out[k] = recursive_merge_depth(cur.clone(), vb.clone(), depth + 1)?;
                 }
             }
             Ok(Value::Array(out))
@@ -530,5 +579,88 @@ mod tests {
         assert!(statement_from_json_spec("[1,2,3]").is_err());
         assert!(statement_from_json_spec("nope").is_err());
         assert!(statement_from_json_spec("[[\"a\"],{\"x\":1}]").is_err());
+    }
+
+    // -----------------------------------------------------------------------
+    // Red tests: ungron depth limit, numeric-index overflow and array cap.
+    // These fail against the current code (stack overflow / panics) and pass
+    // after the defensive fixes are applied (green).
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn ungron_too_deep_statement_fails_cleanly() {
+        // Depth beyond the limit (plus the `json` root, which counts as one
+        // more level) would previously overflow the stack. Run on a
+        // large-stack thread so the guard triggers, not a stack overflow.
+        let depth = super::MAX_UNGRON_DEPTH;
+        let handle = std::thread::Builder::new()
+            .name("depth-probe".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || {
+                let mut path = String::from("json");
+                for _ in 0..depth {
+                    path.push_str("[0]");
+                }
+                path.push_str(" = 1;");
+                let tokens = statement_from_string(&path);
+                ungron_tokens(&tokens)
+            })
+            .expect("spawn depth probe thread");
+
+        let result = handle.join().expect("depth probe thread should not panic");
+        assert!(
+            matches!(&result, Err(UngronError::Fatal(msg)) if msg.contains("depth")),
+            "expected a clean depth error, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn ungron_max_index_overflow_fails_cleanly() {
+        // json[18446744073709551615] = "x" used to panic with
+        // "attempt to add with overflow" / index out of bounds.
+        let tokens = statement_from_string(r#"json[18446744073709551615] = "x";"#);
+        let result = ungron_tokens(&tokens);
+        assert!(
+            matches!(&result, Err(UngronError::Fatal(msg)) if msg.contains("index") || msg.contains("too large")),
+            "expected a clean index error, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn ungron_array_index_cap_fails_cleanly() {
+        // json[100000000] = "x" would allocate ~1.6GB of memory.
+        let tokens = statement_from_string(r#"json[100000000] = "x";"#);
+        let result = ungron_tokens(&tokens);
+        assert!(
+            matches!(&result, Err(UngronError::Fatal(msg)) if msg.contains("too large")),
+            "expected a clean array-cap error, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn ungron_depth_just_at_limit_is_accepted() {
+        // Exactly at the limit must still succeed (no off-by-one regression).
+        // The `json` root counts as one level, so MAX-1 nested indices bring
+        // the final depth to exactly MAX.
+        let depth = super::MAX_UNGRON_DEPTH - 1;
+        let handle = std::thread::Builder::new()
+            .name("depth-limit".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || {
+                let mut path = String::from("json");
+                for _ in 0..depth {
+                    path.push_str("[0]");
+                }
+                path.push_str(" = 1;");
+                let tokens = statement_from_string(&path);
+                ungron_tokens(&tokens)
+            })
+            .expect("spawn depth-limit thread");
+
+        let result = handle.join().expect("depth-limit thread should not panic");
+        assert!(
+            result.is_ok(),
+            "depth at the limit should be accepted, got {result:?}"
+        );
     }
 }
