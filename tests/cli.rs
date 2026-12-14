@@ -464,3 +464,67 @@ fn given_version_flag_then_prints_version_and_exits_zero() {
     assert_eq!(output.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&output.stdout).starts_with("grust"));
 }
+
+// ---------------------------------------------------------------------------
+// Regression tests: defensive fixes for ungron robustness (review findings).
+// These scenarios fail on the old behavior (panic / stack overflow / OOM)
+// and pass with a clean error after the fixes.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn given_deep_ungron_input_when_ungronned_then_fails_cleanly_not_crash() {
+    // 100k nested array indices previously overflowed the stack (exit 134).
+    let mut path = String::from("json");
+    for _ in 0..100_000 {
+        path.push_str("[0]");
+    }
+    path.push_str(" = 1;");
+
+    let output = run_with_stdin(&["-u"], &path);
+
+    // Not a crash (134) and not a panic (101): a controlled nonzero exit.
+    assert!(!output.status.success());
+    assert!(
+        output.status.code() != Some(134) && output.status.code() != Some(101),
+        "must not crash or panic; got {:?}",
+        output.status.code()
+    );
+    assert!(
+        stderr_text(&output).to_lowercase().contains("depth"),
+        "stderr should mention the depth limit, got: {}",
+        stderr_text(&output)
+    );
+}
+
+#[test]
+fn given_overflowing_numeric_index_when_ungronned_then_fails_cleanly() {
+    // usize::MAX as index previously panicked (exit 101).
+    let output = run_with_stdin(&["-u"], "json[18446744073709551615] = \"x\";\n");
+
+    assert!(!output.status.success());
+    assert_ne!(output.status.code(), Some(101), "must not panic");
+    assert!(!stderr_text(&output).is_empty());
+}
+
+#[test]
+fn given_huge_array_index_when_ungronned_then_fails_fast() {
+    // 100 million index previously attempted to allocate ~1.6GB.
+    let output = run_with_stdin(&["-u"], "json[100000000] = \"x\";\n");
+
+    assert!(!output.status.success());
+    assert!(
+        stderr_text(&output).to_lowercase().contains("too large"),
+        "stderr should mention the size limit, got: {}",
+        stderr_text(&output)
+    );
+}
+
+#[test]
+fn given_values_on_bare_json_word_when_gronned_then_fails_cleanly() {
+    // `echo 'json' | grust -v` used to panic with index out of bounds.
+    let output = run_with_stdin(&["-v"], "json\n");
+
+    assert!(!output.status.success());
+    assert_ne!(output.status.code(), Some(101), "must not panic");
+    assert!(!stderr_text(&output).is_empty());
+}
