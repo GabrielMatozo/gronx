@@ -1,0 +1,445 @@
+//! Lexer for gron statements (same semantics as the original's `ungron.go`).
+//!
+//! It converts one line of statement text, e.g. `json.city = "Leeds";`, into
+//! tokens. The accepted grammar is the same as the original:
+//!
+//! ```text
+//! Statement ::= Path Space* "=" Space* Value ";"?
+//! Path      ::= (BareWord) ("." BareWord | ("[" Key "]"))*
+//! Value     ::= String | Number | "true" | "false" | "null" | "[]" | "{}"
+//! Key       ::= [0-9]+ | String
+//! ```
+
+use crate::identifier::{valid_first_rune, valid_secondary_rune};
+use crate::token::{Token, TokenType};
+
+/// Rune returned at end of input (equivalent to Go's `utf8.RuneError`).
+const RUNE_ERROR: char = '\u{FFFD}';
+
+/// Converts a line of text into a statement (a list of tokens).
+///
+/// Like the original, the lexer is lenient: it never fails; failures are
+/// represented by an `Error` token at the end of the list.
+///
+/// # Examples
+///
+/// ```
+/// use grust::lexer::statement_from_string;
+///
+/// let tokens = statement_from_string("json.city = \"Leeds\";");
+/// let text: Vec<&str> = tokens.iter().map(|t| t.text.as_str()).collect();
+/// assert_eq!(text, ["json", ".", "city", " = ", "\"Leeds\"", ";"]);
+/// ```
+pub fn statement_from_string(text: &str) -> Vec<Token> {
+    Lexer::new(text).lex()
+}
+
+/// Lexer state (equivalent to the Go `lexFn` functions returning the next one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LexState {
+    Statement,
+    BareWord,
+    Braces,
+    NumericKey,
+    QuotedKey,
+    Value,
+    Ignore,
+    Stop,
+}
+
+struct Lexer {
+    chars: Vec<char>,
+    pos: usize,
+    token_start: usize,
+    tokens: Vec<Token>,
+    last_consumed: bool,
+}
+
+impl Lexer {
+    fn new(text: &str) -> Self {
+        Lexer {
+            chars: text.chars().collect(),
+            pos: 0,
+            token_start: 0,
+            tokens: Vec::new(),
+            last_consumed: false,
+        }
+    }
+
+    /// Gets the next rune (`\u{FFFD}` at end of input, without advancing).
+    fn next(&mut self) -> char {
+        if self.pos >= self.chars.len() {
+            self.last_consumed = false;
+            return RUNE_ERROR;
+        }
+        let c = self.chars[self.pos];
+        self.pos += 1;
+        self.last_consumed = true;
+        c
+    }
+
+    /// Moves the lexer back one rune (only valid right after a consuming `next`).
+    fn backup(&mut self) {
+        if self.last_consumed && self.pos > 0 {
+            self.pos -= 1;
+            self.last_consumed = false;
+        }
+    }
+
+    /// Peeks at the next rune without consuming it.
+    fn peek(&mut self) -> char {
+        let r = self.next();
+        self.backup();
+        r
+    }
+
+    /// Skips the current (in-progress) token.
+    fn ignore(&mut self) {
+        self.token_start = self.pos;
+    }
+
+    /// Emits the token covering `token_start..pos` and starts a new one.
+    fn emit(&mut self, typ: TokenType) {
+        let text: String = self.chars[self.token_start..self.pos].iter().collect();
+        self.token_start = self.pos;
+        self.tokens.push(Token::new(text, typ));
+    }
+
+    /// Consumes the current rune if it is in `valid`, backs up otherwise.
+    fn accept(&mut self, valid: &str) -> bool {
+        let r = self.next();
+        if valid.contains(r) {
+            true
+        } else {
+            self.backup();
+            false
+        }
+    }
+
+    /// Consumes runes for as long as they are in `valid`.
+    fn accept_run(&mut self, valid: &str) {
+        loop {
+            let r = self.next();
+            if !valid.contains(r) {
+                self.backup();
+                return;
+            }
+        }
+    }
+
+    /// Consumes the current rune if `f` returns true for it.
+    fn accept_func(&mut self, f: fn(char) -> bool) -> bool {
+        let r = self.next();
+        if f(r) {
+            true
+        } else {
+            self.backup();
+            false
+        }
+    }
+
+    /// Consumes runes for as long as `f` returns true for them.
+    fn accept_run_func(&mut self, f: fn(char) -> bool) {
+        loop {
+            let r = self.next();
+            if !f(r) {
+                self.backup();
+                return;
+            }
+        }
+    }
+
+    /// Consumes runes until one of the delimiters (or end of input).
+    fn accept_until(&mut self, delims: &str) {
+        loop {
+            let r = self.next();
+            if delims.contains(r) {
+                self.backup();
+                return;
+            }
+            if r == RUNE_ERROR {
+                return;
+            }
+        }
+    }
+
+    /// Consumes runes until an unescaped delimiter, honoring `\` escapes.
+    fn accept_until_unescaped(&mut self, delims: &str) {
+        let mut in_escape = false;
+        loop {
+            let r = self.next();
+            if r == '\\' && !in_escape {
+                in_escape = true;
+                continue;
+            }
+            if delims.contains(r) && !in_escape {
+                self.backup();
+                return;
+            }
+            if r == RUNE_ERROR {
+                return;
+            }
+            in_escape = false;
+        }
+    }
+
+    fn lex(mut self) -> Vec<Token> {
+        let mut state = LexState::Statement;
+        loop {
+            match state {
+                LexState::Statement => state = self.lex_statement(),
+                LexState::BareWord => state = self.lex_bare_word(),
+                LexState::Braces => state = self.lex_braces(),
+                LexState::NumericKey => state = self.lex_numeric_key(),
+                LexState::QuotedKey => state = self.lex_quoted_key(),
+                LexState::Value => state = self.lex_value(),
+                LexState::Ignore => state = self.lex_ignore(),
+                LexState::Stop => break,
+            }
+        }
+        self.tokens
+    }
+
+    /// Decides which lexing function to use next (the Go `lexStatement`).
+    fn lex_statement(&mut self) -> LexState {
+        let r = self.peek();
+        if r == '.' || valid_first_rune(r) {
+            LexState::BareWord
+        } else if r == '[' {
+            LexState::Braces
+        } else if r == ' ' || r == '=' {
+            LexState::Value
+        } else if r == '-' {
+            // `grep -A` etc. can add `--` lines to output; we ignore them
+            LexState::Ignore
+        } else if r == RUNE_ERROR {
+            LexState::Stop
+        } else {
+            self.emit(TokenType::Error);
+            LexState::Stop
+        }
+    }
+
+    /// Reads bare identifiers (e.g. the `foo` in `foo.bar` or `foo[0]`).
+    fn lex_bare_word(&mut self) -> LexState {
+        if self.accept(".") {
+            self.emit(TokenType::Dot);
+        }
+        if !self.accept_func(valid_first_rune) {
+            self.emit(TokenType::Error);
+            return LexState::Stop;
+        }
+        self.accept_run_func(valid_secondary_rune);
+        self.emit(TokenType::Bare);
+        LexState::Statement
+    }
+
+    /// Reads keys contained within square braces.
+    fn lex_braces(&mut self) -> LexState {
+        self.accept("[");
+        self.emit(TokenType::LBrace);
+        let p = self.peek();
+        if p.is_numeric() {
+            LexState::NumericKey
+        } else if p == '"' {
+            LexState::QuotedKey
+        } else {
+            self.emit(TokenType::Error);
+            LexState::Stop
+        }
+    }
+
+    /// Reads numeric keys between square braces (e.g. `[2]`).
+    fn lex_numeric_key(&mut self) -> LexState {
+        self.accept("["); // quirk kept from the original (a no-op here)
+        self.ignore();
+        self.accept_run_func(char::is_numeric);
+        self.emit(TokenType::NumericKey);
+        if self.accept("]") {
+            self.emit(TokenType::RBrace);
+        } else {
+            self.emit(TokenType::Error);
+            return LexState::Stop;
+        }
+        self.ignore();
+        LexState::Statement
+    }
+
+    /// Reads quoted keys between square braces (e.g. `["foo bar"]`).
+    fn lex_quoted_key(&mut self) -> LexState {
+        self.accept("["); // quirk kept from the original (a no-op here)
+        self.ignore();
+        self.accept("\"");
+        self.accept_until_unescaped("\"");
+        self.accept("\"");
+        self.emit(TokenType::QuotedKey);
+        if self.accept("]") {
+            self.emit(TokenType::RBrace);
+        } else {
+            self.emit(TokenType::Error);
+            return LexState::Stop;
+        }
+        self.ignore();
+        LexState::Statement
+    }
+
+    /// Reads the value at the end of a statement.
+    fn lex_value(&mut self) -> LexState {
+        self.accept_run(" ");
+        self.ignore();
+        if !self.accept("=") {
+            return LexState::Stop;
+        }
+        self.emit(TokenType::Equals);
+        self.accept_run(" ");
+        self.ignore();
+
+        if self.accept("\"") {
+            self.accept_until_unescaped("\"");
+            self.accept("\"");
+            self.emit(TokenType::Str);
+        } else if self.accept("t") {
+            self.accept_run("rue");
+            self.emit(TokenType::True);
+        } else if self.accept("f") {
+            self.accept_run("alse");
+            self.emit(TokenType::False);
+        } else if self.accept("n") {
+            self.accept_run("ul");
+            self.emit(TokenType::Null);
+        } else if self.accept("[") {
+            self.accept("]");
+            self.emit(TokenType::EmptyArray);
+        } else if self.accept("{") {
+            self.accept("}");
+            self.emit(TokenType::EmptyObject);
+        } else {
+            // Assume a number
+            self.accept_until(";");
+            self.emit(TokenType::Number);
+        }
+
+        self.accept_run(" ");
+        self.ignore();
+        if self.accept(";") {
+            self.emit(TokenType::Semi);
+        }
+        LexState::Stop
+    }
+
+    /// Consumes the rest of the input and emits an `Ignored` token.
+    fn lex_ignore(&mut self) -> LexState {
+        self.accept_run_func(|c| c != RUNE_ERROR);
+        self.emit(TokenType::Ignored);
+        LexState::Stop
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn types(s: &str) -> Vec<TokenType> {
+        statement_from_string(s).iter().map(|t| t.typ).collect()
+    }
+
+    #[test]
+    fn lexes_simple_bare_path() {
+        let s = statement_from_string("json.city = \"Leeds\";");
+        let text: Vec<&str> = s.iter().map(|t| t.text.as_str()).collect();
+        // the '=' token is raw; the spaces around it come from Token::format()
+        assert_eq!(text, ["json", ".", "city", "=", "\"Leeds\"", ";"]);
+        assert_eq!(
+            types("json.city = \"Leeds\";"),
+            [
+                TokenType::Bare,
+                TokenType::Dot,
+                TokenType::Bare,
+                TokenType::Equals,
+                TokenType::Str,
+                TokenType::Semi
+            ]
+        );
+    }
+
+    #[test]
+    fn lexes_numeric_and_quoted_keys() {
+        let s = statement_from_string(r#"json.likes[0].weird["User-Agent"] = 7;"#);
+        let text: Vec<&str> = s.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(
+            text,
+            [
+                "json", ".", "likes", "[", "0", "]", ".", "weird", "[", "\"User-Agent\"", "]",
+                "=", "7", ";"
+            ]
+        );
+        assert_eq!(
+            s.iter().map(|t| t.typ).collect::<Vec<_>>(),
+            [
+                TokenType::Bare,
+                TokenType::Dot,
+                TokenType::Bare,
+                TokenType::LBrace,
+                TokenType::NumericKey,
+                TokenType::RBrace,
+                TokenType::Dot,
+                TokenType::Bare,
+                TokenType::LBrace,
+                TokenType::QuotedKey,
+                TokenType::RBrace,
+                TokenType::Equals,
+                TokenType::Number,
+                TokenType::Semi
+            ]
+        );
+    }
+
+    #[test]
+    fn lexes_all_value_types() {
+        assert_eq!(types("json.a = true;"), [Bare, Dot, Bare, Equals, True, Semi]);
+        assert_eq!(types("json.a = false;"), [Bare, Dot, Bare, Equals, False, Semi]);
+        assert_eq!(types("json.a = null;"), [Bare, Dot, Bare, Equals, Null, Semi]);
+        assert_eq!(types("json.a = {};"), [Bare, Dot, Bare, Equals, EmptyObject, Semi]);
+        assert_eq!(types("json.a = [];"), [Bare, Dot, Bare, Equals, EmptyArray, Semi]);
+        assert_eq!(types("json.a = 42;"), [Bare, Dot, Bare, Equals, Number, Semi]);
+        assert_eq!(types("json.a = -1.5e10;"), [Bare, Dot, Bare, Equals, Number, Semi]);
+    }
+
+    use TokenType::*;
+
+    #[test]
+    fn lexes_string_with_escapes() {
+        let s = statement_from_string("json.s = \"a\\\"b\\\\c\\nd\";");
+        // the value token is second to last (right before the semicolon)
+        assert_eq!(s[s.len() - 2].typ, TokenType::Str);
+        assert_eq!(s[s.len() - 2].text, "\"a\\\"b\\\\c\\nd\"");
+    }
+
+    #[test]
+    fn lexes_leading_dot_path() {
+        // `.foo = 1` (e.g. produced by other tools) still lexes
+        assert_eq!(types(".foo = 1;"), [Dot, Bare, Equals, Number, Semi]);
+    }
+
+    #[test]
+    fn ignores_dash_lines() {
+        let s = statement_from_string("--");
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].typ, TokenType::Ignored);
+        assert_eq!(s[0].text, "--");
+    }
+
+    #[test]
+    fn empty_statement_produces_no_tokens() {
+        assert!(statement_from_string("").is_empty());
+        assert!(statement_from_string("   ").is_empty());
+    }
+
+    #[test]
+    fn value_without_semicolon_is_accepted() {
+        assert_eq!(
+            types("json.a = 1"),
+            [Bare, Dot, Bare, Equals, Number]
+        );
+    }
+}
