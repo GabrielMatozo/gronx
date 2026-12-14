@@ -97,6 +97,27 @@ grust - < data.json
 | 6    | Failed to encode JSON            |
 | 7    | Failed to execute `--exec` cmd   |
 
+## Robustness Limits
+
+To avoid crashes (stack overflow) and memory exhaustion on hostile or
+malformed input, ungron enforces two limits and reports them as clean
+errors (exit code 5):
+
+- **Maximum nesting depth: 512.** A statement deeper than 512 levels (e.g.
+  `json[0][0]…[0] = 1;`) fails with a clean error instead of overflowing
+  the stack. This comfortably exceeds real-world JSON nesting; the original
+  Go gron crashes around ~900 levels.
+- **Maximum array index: 1,000,000.** A statement like `json[100000000] = "x";`
+  would try to allocate ~1.6 GB of memory; it is rejected immediately.
+  Indexes that overflow a `usize` (e.g. `json[18446744073709551615] = "x";`)
+  are also rejected cleanly.
+
+Both limits are configurable at compile time via `MAX_UNGRON_DEPTH` and
+`MAX_ARRAY_INDEX` in `src/ungron.rs`. On the flatten side, JSON parsing is
+bounded by the same limits; the parse depth is capped by serde_json's
+default (128), which is lower than the original Go gron (~10000) — see the
+compatibility table.
+
 ## Examples
 
 ### Basic flatten (stdin)
@@ -209,6 +230,8 @@ LINE: json.a = 1;
 | `--no-sort`                  | ✅        | ✅           | Original: random map order; grust: document order (deterministic) |
 | `-n` short for `--no-sort`   | ❌        | ✅           | **grust extension** |
 | `--exec` / `-e`              | ❌        | ✅           | **grust extension** |
+| Flatten JSON parse depth     | ✅ (~10000) | ⚠️ (128) | serde_json caps nesting at 128; deeper documents fail with a clean "failed to form statements" error (no crash) |
+| Ungron nesting depth         | ⚠️ (crashes ~900) | ✅ (512, clean) | grust fails with a clean error beyond 512 instead of overflowing |
 | URL / HTTP input             | ✅        | ❌           | Use `curl … | grust` |
 | `--insecure` / `-k`          | ✅        | ❌           | N/A (no URL support) |
 | `--proxy` / `--noproxy`      | ✅        | ❌           | N/A |
