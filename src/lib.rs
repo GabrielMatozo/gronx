@@ -14,6 +14,7 @@
 //! );
 //! ```
 
+pub mod cli;
 pub mod exec;
 pub mod flatten;
 pub mod identifier;

@@ -1,0 +1,195 @@
+//! CLI definition and entry-point logic for the grust binary.
+//!
+//! Flags and spellings mirror the original gron, plus two grust extensions:
+//! `-n` as a short alias for `--no-sort` and `-e`/`--exec <CMD>`.
+
+use clap::Parser;
+use std::fs::File;
+use std::io::{self, BufWriter, IsTerminal, Read, Write};
+
+use crate::exec;
+use crate::{gron, gron_stream, gron_values, ungron, Config, GrustError};
+use crate::{EXIT_EXEC, EXIT_OK, EXIT_OPEN_FILE, EXIT_READ_INPUT};
+
+const AFTER_HELP: &str = "\
+Exit Codes:
+  0  OK
+  1  Failed to open file
+  2  Failed to read input
+  3  Failed to form statements
+  4  Failed to fetch URL (reserved: grust has no URL support)
+  5  Failed to parse statements
+  6  Failed to encode JSON
+  7  Failed to execute --exec command
+
+Examples:
+  grust /tmp/apiresponse.json
+  cat /tmp/apiresponse.json | grust
+  grust /tmp/apiresponse.json | grep company | grust --ungron
+  grust --json /tmp/apiresponse.json | grep likes | grust --json --ungron
+  grust /tmp/apiresponse.json --values
+  grust /tmp/apiresponse.json --exec 'notify-send'";
+
+/// Transforms JSON (from a file or stdin) into discrete assignments to make
+/// it greppable.
+#[derive(Parser, Debug)]
+#[command(
+    name = "grust",
+    version,
+    about = "Transform JSON (from a file or stdin) into discrete assignments to make it greppable",
+    after_help = AFTER_HELP
+)]
+pub struct Cli {
+    /// Reverse the operation (turn assignments back into JSON)
+    #[arg(short = 'u', long = "ungron")]
+    pub ungron: bool,
+
+    /// Print just the values of provided assignments
+    #[arg(short = 'v', long = "values", visible_alias = "value")]
+    pub values: bool,
+
+    /// Colorize output (default on tty)
+    #[arg(short = 'c', long = "colorize")]
+    pub colorize: bool,
+
+    /// Monochrome (don't colorize output)
+    #[arg(short = 'm', long = "monochrome")]
+    pub monochrome: bool,
+
+    /// Treat each line of input as a separate JSON object
+    #[arg(short = 's', long = "stream")]
+    pub stream: bool,
+
+    /// Represent gron data as JSON stream
+    #[arg(short = 'j', long = "json")]
+    pub json: bool,
+
+    /// Don't sort output (preserves JSON document order; faster)
+    #[arg(short = 'n', long = "no-sort")]
+    pub no_sort: bool,
+
+    /// Execute CMD for each output line, passing the line as the last argument
+    #[arg(short = 'e', long = "exec", value_name = "CMD")]
+    pub exec: Option<String>,
+
+    /// JSON file to read from, or '-' for stdin (default)
+    #[arg(value_name = "FILE")]
+    pub input: Option<String>,
+}
+
+impl Cli {
+    /// Decides whether the output should be colorized.
+    ///
+    /// Precedence mirrors the original: `--colorize` forces color on,
+    /// otherwise color is used only when stdout is a TTY (and `NO_COLOR`
+    /// is not set). `--monochrome` forces it off.
+    fn color_enabled(&self) -> bool {
+        if self.colorize {
+            return true;
+        }
+        if self.monochrome {
+            return false;
+        }
+        let tty = io::stdout().is_terminal();
+        let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
+        tty && !no_color
+    }
+}
+
+/// Reads the whole input from a file argument or from stdin (`-` or absent).
+fn read_input(path: Option<&str>) -> Result<String, GrustError> {
+    match path {
+        Some(path) if path != "-" => {
+            let mut file = File::open(path).map_err(|e| {
+                GrustError::new(EXIT_OPEN_FILE, format!("failed to open file '{path}': {e}"))
+            })?;
+            let mut buf = String::new();
+            file.read_to_string(&mut buf).map_err(|e| {
+                GrustError::new(
+                    EXIT_READ_INPUT,
+                    format!("failed to read input from file '{path}': {e}"),
+                )
+            })?;
+            Ok(buf)
+        }
+        _ => {
+            let mut buf = String::new();
+            io::stdin()
+                .read_to_string(&mut buf)
+                .map_err(|e| GrustError::new(EXIT_READ_INPUT, format!("failed to read input: {e}")))?;
+            Ok(buf)
+        }
+    }
+}
+
+/// Writes each line to stdout, or runs the `--exec` command per line.
+fn write_output(lines: &[String], exec_cmd: Option<&str>) -> i32 {
+    if let Some(cmd) = exec_cmd {
+        return match exec::exec_lines(cmd, lines) {
+            Ok(()) => EXIT_OK as i32,
+            Err(message) => {
+                eprintln!("{message}");
+                EXIT_EXEC as i32
+            }
+        };
+    }
+
+    let stdout = io::stdout();
+    let mut writer = BufWriter::new(stdout.lock());
+    for line in lines {
+        if let Err(e) = writeln!(writer, "{line}") {
+            if e.kind() == io::ErrorKind::BrokenPipe {
+                // the consumer went away (e.g. piping into `head`); stop quietly
+                return EXIT_OK as i32;
+            }
+            eprintln!("failed to write output: {e}");
+            // exit code 2: the original has no dedicated "write" code
+            return EXIT_READ_INPUT as i32;
+        }
+    }
+    if let Err(e) = writer.flush() {
+        if e.kind() != io::ErrorKind::BrokenPipe {
+            eprintln!("failed to write output: {e}");
+            return EXIT_READ_INPUT as i32;
+        }
+    }
+    EXIT_OK as i32
+}
+
+fn report_error(e: &GrustError) -> i32 {
+    eprintln!("{e}");
+    e.code as i32
+}
+
+/// Runs the CLI and returns the process exit code.
+pub fn run() -> i32 {
+    let cli = Cli::parse();
+
+    let color = cli.color_enabled();
+    let cfg = Config {
+        color,
+        sort: !cli.no_sort,
+        json: cli.json,
+    };
+
+    let input = match read_input(cli.input.as_deref()) {
+        Ok(input) => input,
+        Err(e) => return report_error(&e),
+    };
+
+    // Action precedence mirrors the original: ungron > values > stream > gron
+    let result = if cli.ungron {
+        ungron(&input, color, cli.json)
+    } else if cli.values {
+        gron_values(&input)
+    } else if cli.stream {
+        gron_stream(&input, &cfg)
+    } else {
+        gron(&input, &cfg)
+    };
+
+    match result {
+        Ok(lines) => write_output(&lines, cli.exec.as_deref()),
+        Err(e) => report_error(&e),
+    }
+}
