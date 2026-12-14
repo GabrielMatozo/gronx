@@ -1,0 +1,17 @@
+[package]
+name = "grust"
+version = "0.1.0"
+edition = "2021"
+description = "Port em Rust do gron: transforma JSON (de arquivo ou stdin) em atribuições discretas para facilitar o grep"
+license = "MIT"
+readme = "README.md"
+repository = ""
+keywords = ["json", "cli", "gron", "grep"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
+clap = { version = "4", features = ["derive"] }
+
+[profile.release]
+lto = true
