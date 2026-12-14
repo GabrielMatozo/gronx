@@ -28,7 +28,7 @@ const RUNE_ERROR: char = '\u{FFFD}';
 ///
 /// let tokens = statement_from_string("json.city = \"Leeds\";");
 /// let text: Vec<&str> = tokens.iter().map(|t| t.text.as_str()).collect();
-/// assert_eq!(text, ["json", ".", "city", " = ", "\"Leeds\"", ";"]);
+/// assert_eq!(text, ["json", ".", "city", "=", "\"Leeds\"", ";"]);
 /// ```
 pub fn statement_from_string(text: &str) -> Vec<Token> {
     Lexer::new(text).lex()
@@ -369,8 +369,20 @@ mod tests {
         assert_eq!(
             text,
             [
-                "json", ".", "likes", "[", "0", "]", ".", "weird", "[", "\"User-Agent\"", "]",
-                "=", "7", ";"
+                "json",
+                ".",
+                "likes",
+                "[",
+                "0",
+                "]",
+                ".",
+                "weird",
+                "[",
+                "\"User-Agent\"",
+                "]",
+                "=",
+                "7",
+                ";"
             ]
         );
         assert_eq!(
@@ -396,13 +408,34 @@ mod tests {
 
     #[test]
     fn lexes_all_value_types() {
-        assert_eq!(types("json.a = true;"), [Bare, Dot, Bare, Equals, True, Semi]);
-        assert_eq!(types("json.a = false;"), [Bare, Dot, Bare, Equals, False, Semi]);
-        assert_eq!(types("json.a = null;"), [Bare, Dot, Bare, Equals, Null, Semi]);
-        assert_eq!(types("json.a = {};"), [Bare, Dot, Bare, Equals, EmptyObject, Semi]);
-        assert_eq!(types("json.a = [];"), [Bare, Dot, Bare, Equals, EmptyArray, Semi]);
-        assert_eq!(types("json.a = 42;"), [Bare, Dot, Bare, Equals, Number, Semi]);
-        assert_eq!(types("json.a = -1.5e10;"), [Bare, Dot, Bare, Equals, Number, Semi]);
+        assert_eq!(
+            types("json.a = true;"),
+            [Bare, Dot, Bare, Equals, True, Semi]
+        );
+        assert_eq!(
+            types("json.a = false;"),
+            [Bare, Dot, Bare, Equals, False, Semi]
+        );
+        assert_eq!(
+            types("json.a = null;"),
+            [Bare, Dot, Bare, Equals, Null, Semi]
+        );
+        assert_eq!(
+            types("json.a = {};"),
+            [Bare, Dot, Bare, Equals, EmptyObject, Semi]
+        );
+        assert_eq!(
+            types("json.a = [];"),
+            [Bare, Dot, Bare, Equals, EmptyArray, Semi]
+        );
+        assert_eq!(
+            types("json.a = 42;"),
+            [Bare, Dot, Bare, Equals, Number, Semi]
+        );
+        assert_eq!(
+            types("json.a = -1.5e10;"),
+            [Bare, Dot, Bare, Equals, Number, Semi]
+        );
     }
 
     use TokenType::*;
@@ -437,9 +470,6 @@ mod tests {
 
     #[test]
     fn value_without_semicolon_is_accepted() {
-        assert_eq!(
-            types("json.a = 1"),
-            [Bare, Dot, Bare, Equals, Number]
-        );
+        assert_eq!(types("json.a = 1"), [Bare, Dot, Bare, Equals, Number]);
     }
 }

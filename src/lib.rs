@@ -127,7 +127,10 @@ fn render_statement(s: &Statement, color: bool) -> String {
 /// ```
 pub fn gron(input: &str, cfg: &Config) -> Result<Vec<String>, GrustError> {
     let value = parse_first_value(input).map_err(|e| {
-        GrustError::new(EXIT_FORM_STATEMENTS, format!("failed to form statements: {e}"))
+        GrustError::new(
+            EXIT_FORM_STATEMENTS,
+            format!("failed to form statements: {e}"),
+        )
     })?;
 
     let prefix = vec![Token::new("json", TokenType::Bare)];
@@ -141,8 +144,12 @@ pub fn gron(input: &str, cfg: &Config) -> Result<Vec<String>, GrustError> {
     let mut out = Vec::with_capacity(ss.len());
     for s in ss {
         let line = if cfg.json {
-            let js = jsonify(&s)
-                .map_err(|e| GrustError::new(EXIT_FORM_STATEMENTS, format!("failed to form statements: {e}")))?;
+            let js = jsonify(&s).map_err(|e| {
+                GrustError::new(
+                    EXIT_FORM_STATEMENTS,
+                    format!("failed to form statements: {e}"),
+                )
+            })?;
             render_statement(&js, cfg.color)
         } else {
             render_statement(&s, cfg.color)
@@ -191,7 +198,10 @@ pub fn gron_stream(input: &str, cfg: &Config) -> Result<Vec<String>, GrustError>
     ];
     let top_line = if cfg.json {
         let js = jsonify(&top).map_err(|e| {
-            GrustError::new(EXIT_FORM_STATEMENTS, format!("failed to form statements: {e}"))
+            GrustError::new(
+                EXIT_FORM_STATEMENTS,
+                format!("failed to form statements: {e}"),
+            )
         })?;
         render_statement(&js, cfg.color)
     } else {
@@ -199,8 +209,7 @@ pub fn gron_stream(input: &str, cfg: &Config) -> Result<Vec<String>, GrustError>
     };
     out.push(top_line);
 
-    let mut index = 0usize;
-    for line in input.lines() {
+    for (index, line) in input.lines().enumerate() {
         if line.len() > MAX_LINE_BYTES {
             return Err(GrustError::new(
                 EXIT_FORM_STATEMENTS,
@@ -208,11 +217,13 @@ pub fn gron_stream(input: &str, cfg: &Config) -> Result<Vec<String>, GrustError>
             ));
         }
         let value = parse_first_value(line).map_err(|e| {
-            GrustError::new(EXIT_FORM_STATEMENTS, format!("failed to form statements: {e}"))
+            GrustError::new(
+                EXIT_FORM_STATEMENTS,
+                format!("failed to form statements: {e}"),
+            )
         })?;
 
         let prefix = make_stream_prefix(index);
-        index += 1;
 
         let mut ss: Vec<Statement> = Vec::new();
         fill(&mut ss, &prefix, &value);
@@ -222,7 +233,10 @@ pub fn gron_stream(input: &str, cfg: &Config) -> Result<Vec<String>, GrustError>
         for s in ss {
             let rendered = if cfg.json {
                 let js = jsonify(&s).map_err(|e| {
-                    GrustError::new(EXIT_FORM_STATEMENTS, format!("failed to form statements: {e}"))
+                    GrustError::new(
+                        EXIT_FORM_STATEMENTS,
+                        format!("failed to form statements: {e}"),
+                    )
                 })?;
                 render_statement(&js, cfg.color)
             } else {
@@ -309,7 +323,10 @@ pub fn ungron(input: &str, color: bool, json_spec: bool) -> Result<Vec<String>, 
         }
         if json_spec {
             let s = crate::ungron::statement_from_json_spec(line).map_err(|e| {
-                GrustError::new(EXIT_PARSE_STATEMENTS, format!("failed to parse statements: {e}"))
+                GrustError::new(
+                    EXIT_PARSE_STATEMENTS,
+                    format!("failed to parse statements: {e}"),
+                )
             })?;
             ss.push(s);
         } else {
@@ -318,7 +335,10 @@ pub fn ungron(input: &str, color: bool, json_spec: bool) -> Result<Vec<String>, 
     }
 
     let merged = crate::ungron::to_interface(&ss).map_err(|e| {
-        GrustError::new(EXIT_PARSE_STATEMENTS, format!("failed to parse statements: {e}"))
+        GrustError::new(
+            EXIT_PARSE_STATEMENTS,
+            format!("failed to parse statements: {e}"),
+        )
     })?;
 
     let text = crate::ungron::pretty_value(&merged, color);
@@ -335,31 +355,90 @@ mod tests {
 
     #[test]
     fn gron_rejects_invalid_json() {
-        assert!(gron("{invalid", &Config { color: false, sort: true, json: false }).is_err());
-        assert!(gron("", &Config { color: false, sort: true, json: false }).is_err());
-        assert!(gron("42", &Config { color: false, sort: true, json: false }).is_ok());
+        assert!(gron(
+            "{invalid",
+            &Config {
+                color: false,
+                sort: true,
+                json: false
+            }
+        )
+        .is_err());
+        assert!(gron(
+            "",
+            &Config {
+                color: false,
+                sort: true,
+                json: false
+            }
+        )
+        .is_err());
+        assert!(gron(
+            "42",
+            &Config {
+                color: false,
+                sort: true,
+                json: false
+            }
+        )
+        .is_ok());
     }
 
     #[test]
     fn gron_handles_root_scalars() {
         assert_eq!(
-            gron_str("42", &Config { color: false, sort: true, json: false }),
+            gron_str(
+                "42",
+                &Config {
+                    color: false,
+                    sort: true,
+                    json: false
+                }
+            ),
             ["json = 42;"]
         );
         assert_eq!(
-            gron_str("\"hi\"", &Config { color: false, sort: true, json: false }),
+            gron_str(
+                "\"hi\"",
+                &Config {
+                    color: false,
+                    sort: true,
+                    json: false
+                }
+            ),
             ["json = \"hi\";"]
         );
         assert_eq!(
-            gron_str("null", &Config { color: false, sort: true, json: false }),
+            gron_str(
+                "null",
+                &Config {
+                    color: false,
+                    sort: true,
+                    json: false
+                }
+            ),
             ["json = null;"]
         );
         assert_eq!(
-            gron_str("[]", &Config { color: false, sort: true, json: false }),
+            gron_str(
+                "[]",
+                &Config {
+                    color: false,
+                    sort: true,
+                    json: false
+                }
+            ),
             ["json = [];"]
         );
         assert_eq!(
-            gron_str("{}", &Config { color: false, sort: true, json: false }),
+            gron_str(
+                "{}",
+                &Config {
+                    color: false,
+                    sort: true,
+                    json: false
+                }
+            ),
             ["json = {};"]
         );
     }
@@ -368,7 +447,14 @@ mod tests {
     fn gron_ignores_trailing_garbage_like_go() {
         // the decoder reads only the first JSON value
         assert_eq!(
-            gron_str("{\"a\":1} garbage", &Config { color: false, sort: true, json: false }),
+            gron_str(
+                "{\"a\":1} garbage",
+                &Config {
+                    color: false,
+                    sort: true,
+                    json: false
+                }
+            ),
             ["json = {};", "json.a = 1;"]
         );
     }
@@ -377,7 +463,11 @@ mod tests {
     fn stream_prefixes_each_line() {
         let out = gron_stream(
             "{\"a\":1}\n{\"b\":2}\n",
-            &Config { color: false, sort: true, json: false },
+            &Config {
+                color: false,
+                sort: true,
+                json: false,
+            },
         )
         .unwrap();
         assert_eq!(
@@ -394,7 +484,15 @@ mod tests {
 
     #[test]
     fn stream_empty_input_emits_top_only() {
-        let out = gron_stream("", &Config { color: false, sort: true, json: false }).unwrap();
+        let out = gron_stream(
+            "",
+            &Config {
+                color: false,
+                sort: true,
+                json: false,
+            },
+        )
+        .unwrap();
         assert_eq!(out, ["json = [];"]);
     }
 
@@ -402,8 +500,13 @@ mod tests {
     fn stream_fails_on_invalid_line() {
         assert!(gron_stream(
             "{\"a\":1}\nnot json\n",
-            &Config { color: false, sort: true, json: false },
-        ).is_err());
+            &Config {
+                color: false,
+                sort: true,
+                json: false
+            },
+        )
+        .is_err());
     }
 
     #[test]
@@ -428,7 +531,12 @@ mod tests {
 
     #[test]
     fn ungron_reconstructs_from_multiline() {
-        let out = ungron("json.a = 1;\njson.b = [];\njson.b[0] = \"x\";\n", false, false).unwrap();
+        let out = ungron(
+            "json.a = 1;\njson.b = [];\njson.b[0] = \"x\";\n",
+            false,
+            false,
+        )
+        .unwrap();
         assert_eq!(out, ["{\n  \"a\": 1,\n  \"b\": [\n    \"x\"\n  ]\n}"]);
     }
 
@@ -436,7 +544,11 @@ mod tests {
     fn no_sort_preserves_document_order() {
         let lines = gron_str(
             r#"{"zeta":1,"alpha":2}"#,
-            &Config { color: false, sort: false, json: false },
+            &Config {
+                color: false,
+                sort: false,
+                json: false,
+            },
         );
         assert_eq!(lines, ["json = {};", "json.zeta = 1;", "json.alpha = 2;"]);
     }

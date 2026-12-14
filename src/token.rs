@@ -273,7 +273,10 @@ mod tests {
             ("1E5", "1e5"), // serde normalizes the capital E
             ("1.5e-3", "1.5e-3"),
             ("0.10", "0.10"),
-            ("123456789012345678901234567890", "123456789012345678901234567890"),
+            (
+                "123456789012345678901234567890",
+                "123456789012345678901234567890",
+            ),
             ("-0.0", "-0.0"),
             ("42", "42"),
         ] {
@@ -284,11 +287,23 @@ mod tests {
 
     #[test]
     fn token_colors_match_original_gron() {
-        assert_eq!(Token::new("key", TokenType::Bare).color_code(), Some("1;34"));
-        assert_eq!(Token::new("0", TokenType::NumericKey).color_code(), Some("31"));
-        assert_eq!(Token::new("\"q\"", TokenType::QuotedKey).color_code(), Some("33"));
+        assert_eq!(
+            Token::new("key", TokenType::Bare).color_code(),
+            Some("1;34")
+        );
+        assert_eq!(
+            Token::new("0", TokenType::NumericKey).color_code(),
+            Some("31")
+        );
+        assert_eq!(
+            Token::new("\"q\"", TokenType::QuotedKey).color_code(),
+            Some("33")
+        );
         assert_eq!(Token::new("[", TokenType::LBrace).color_code(), Some("35"));
-        assert_eq!(Token::new("[]", TokenType::EmptyArray).color_code(), Some("35"));
+        assert_eq!(
+            Token::new("[]", TokenType::EmptyArray).color_code(),
+            Some("35")
+        );
         assert_eq!(Token::new("null", TokenType::Null).color_code(), Some("36"));
         assert_eq!(Token::new(".", TokenType::Dot).color_code(), None);
         assert_eq!(Token::new("=", TokenType::Equals).color_code(), None);

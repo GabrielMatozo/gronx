@@ -65,11 +65,14 @@ fn add_with_value(path: &Statement, value: Token) -> Statement {
 /// let lines: Vec<String> = statements.iter().map(statement_to_string).collect();
 /// assert_eq!(
 ///     lines,
-///     ["json = [];", "json.a = [];", "json.a[0] = 1;"]
+///     ["json = {};", "json.a = [];", "json.a[0] = 1;"]
 /// );
 /// ```
 pub fn fill(ss: &mut Vec<Statement>, prefix: &Statement, v: &Value) {
-    ss.push(add_with_value(prefix, crate::token::value_token_from_value(v)));
+    ss.push(add_with_value(
+        prefix,
+        crate::token::value_token_from_value(v),
+    ));
     match v {
         Value::Object(map) => {
             for (k, sub) in map {
@@ -252,11 +255,7 @@ mod tests {
     fn flatten_emits_empty_containers() {
         assert_eq!(
             flatten_lines(r#"{"o":{},"a":[]}"#),
-            [
-                "json = {};",
-                "json.a = [];",
-                "json.o = {};",
-            ]
+            ["json = {};", "json.a = [];", "json.o = {};",]
         );
     }
 
@@ -356,7 +355,10 @@ mod tests {
         assert_eq!(lines[2], "json[1] = \"1\";");
         assert_eq!(lines[12], "json[11] = \"11\";");
         // numeric comparison, not lexicographic: json[10] comes after json[9]
-        let idx9 = lines.iter().position(|l| l.starts_with("json[9] ")).unwrap();
+        let idx9 = lines
+            .iter()
+            .position(|l| l.starts_with("json[9] "))
+            .unwrap();
         let idx10 = lines
             .iter()
             .position(|l| l.starts_with("json[10] "))

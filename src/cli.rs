@@ -114,9 +114,9 @@ fn read_input(path: Option<&str>) -> Result<String, GrustError> {
         }
         _ => {
             let mut buf = String::new();
-            io::stdin()
-                .read_to_string(&mut buf)
-                .map_err(|e| GrustError::new(EXIT_READ_INPUT, format!("failed to read input: {e}")))?;
+            io::stdin().read_to_string(&mut buf).map_err(|e| {
+                GrustError::new(EXIT_READ_INPUT, format!("failed to read input: {e}"))
+            })?;
             Ok(buf)
         }
     }

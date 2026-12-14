@@ -58,9 +58,8 @@ pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
         // leading punctuation (like `.`): skip the token and continue
         _ if t.is_punct() => ungron_tokens(&ts[1..]),
         _ if t.is_value() => {
-            let v: Value = serde_json::from_str(&t.text).map_err(|e| {
-                fatal(format!("invalid value `{}` ({e})", t.text))
-            })?;
+            let v: Value = serde_json::from_str(&t.text)
+                .map_err(|e| fatal(format!("invalid value `{}` ({e})", t.text)))?;
             Ok(v)
         }
         TokenType::Bare => {
@@ -173,8 +172,8 @@ pub fn to_interface(ss: &[Statement]) -> Result<Value, UngronError> {
 /// (used by `--json --ungron`). Same as the original's
 /// `statementFromJSONSpec`.
 pub fn statement_from_json_spec(line: &str) -> Result<Statement, String> {
-    let v: Value = serde_json::from_str(line)
-        .map_err(|e| format!("invalid JSON representation: {e}"))?;
+    let v: Value =
+        serde_json::from_str(line).map_err(|e| format!("invalid JSON representation: {e}"))?;
     let arr = v
         .as_array()
         .ok_or_else(|| "invalid JSON layout: expected [path, value]".to_string())?;
@@ -202,7 +201,11 @@ pub fn statement_from_json_spec(line: &str) -> Result<Statement, String> {
                     })?;
                 s.push(Token::new(key, TokenType::NumericKey));
             }
-            _ => return Err("invalid JSON layout: path elements must be string or number".to_string()),
+            _ => {
+                return Err(
+                    "invalid JSON layout: path elements must be string or number".to_string(),
+                )
+            }
         }
         s.push(Token::new("]", TokenType::RBrace));
     }
@@ -218,7 +221,7 @@ pub fn statement_from_json_spec(line: &str) -> Result<Statement, String> {
         Value::Null => Token::new("null", TokenType::Null),
         _ => {
             return Err(
-                "invalid JSON layout: value must be a scalar or empty container".to_string()
+                "invalid JSON layout: value must be a scalar or empty container".to_string(),
             )
         }
     };
@@ -359,10 +362,7 @@ mod tests {
     use crate::lexer::statement_from_string;
 
     fn ungron_str(input: &str) -> String {
-        let ss: Vec<Statement> = input
-            .lines()
-            .map(statement_from_string)
-            .collect();
+        let ss: Vec<Statement> = input.lines().map(statement_from_string).collect();
         let v = to_interface(&ss).unwrap();
         pretty_value(&v, false)
     }
@@ -405,8 +405,7 @@ mod tests {
 
     #[test]
     fn ungron_round_trip_flatten() {
-        let src =
-            r#"{"name":"Tom","likes":["code","cheese"],"meta":{"a":1e5,"b":null},"user-agent":"x"}"#;
+        let src = r#"{"name":"Tom","likes":["code","cheese"],"meta":{"a":1e5,"b":null},"user-agent":"x"}"#;
         let v: Value = serde_json::from_str(src).unwrap();
         let prefix = vec![Token::new("json", TokenType::Bare)];
         let mut ss = Vec::new();
@@ -431,10 +430,9 @@ mod tests {
 
     #[test]
     fn ungron_round_trip_quoted_keys_and_empty_containers() {
-        let v: Value = serde_json::from_str(
-            r#"{"a b":1,"":2,"User-Agent":"u","o":{},"e":[],"🎉":"p"}"#,
-        )
-        .unwrap();
+        let v: Value =
+            serde_json::from_str(r#"{"a b":1,"":2,"User-Agent":"u","o":{},"e":[],"🎉":"p"}"#)
+                .unwrap();
         let prefix = vec![Token::new("json", TokenType::Bare)];
         let mut ss = Vec::new();
         crate::flatten::fill(&mut ss, &prefix, &v);
@@ -480,16 +478,13 @@ mod tests {
     fn pretty_value_prints_empty_containers_in_document_order() {
         // preserve_order: iteration follows document order
         let v: Value = serde_json::from_str(r#"{"o":{},"a":[]}"#).unwrap();
-        assert_eq!(
-            pretty_value(&v, false),
-            "{\n  \"o\": {},\n  \"a\": []\n}"
-        );
+        assert_eq!(pretty_value(&v, false), "{\n  \"o\": {},\n  \"a\": []\n}");
     }
 
     #[test]
     fn pretty_value_keeps_big_numbers_and_raw_lexemes() {
-        let v: Value = serde_json::from_str(r#"{"n":123456789012345678901234567890,"e":1e5}"#)
-            .unwrap();
+        let v: Value =
+            serde_json::from_str(r#"{"n":123456789012345678901234567890,"e":1e5}"#).unwrap();
         // preserve_order: document order (n first)
         assert_eq!(
             pretty_value(&v, false),

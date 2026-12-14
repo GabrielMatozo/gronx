@@ -2,10 +2,42 @@
 
 /// JavaScript reserved words that cannot be used as unquoted keys.
 const RESERVED_WORDS: &[&str] = &[
-    "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete",
-    "do", "else", "export", "extends", "false", "finally", "for", "function", "if", "import",
-    "in", "instanceof", "new", "null", "return", "super", "switch", "this", "throw", "true",
-    "try", "typeof", "var", "void", "while", "with", "yield",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "debugger",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "function",
+    "if",
+    "import",
+    "in",
+    "instanceof",
+    "new",
+    "null",
+    "return",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "var",
+    "void",
+    "while",
+    "with",
+    "yield",
 ];
 
 /// Returns true for runes that are valid as the first rune in an identifier.
@@ -62,7 +94,16 @@ mod tests {
 
     #[test]
     fn accepts_common_identifiers() {
-        for k in ["foo", "user_id", "$obj", "_priv", "coop", "name", "a1", "caf\u{e9}"] {
+        for k in [
+            "foo",
+            "user_id",
+            "$obj",
+            "_priv",
+            "coop",
+            "name",
+            "a1",
+            "caf\u{e9}",
+        ] {
             assert!(valid_identifier(k), "should be valid: {k}");
         }
         assert!(valid_identifier("名前"));
@@ -71,8 +112,20 @@ mod tests {
     #[test]
     fn rejects_non_identifiers() {
         for k in [
-            "", "1startsWithANumber", "a key with spaces", "User-Agent", "foo.bar", "a[b",
-            "true", "false", "null", "for", "class", "import", "var", "delete",
+            "",
+            "1startsWithANumber",
+            "a key with spaces",
+            "User-Agent",
+            "foo.bar",
+            "a[b",
+            "true",
+            "false",
+            "null",
+            "for",
+            "class",
+            "import",
+            "var",
+            "delete",
         ] {
             assert!(!valid_identifier(k), "should be invalid: {k}");
         }

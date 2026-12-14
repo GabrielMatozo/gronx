@@ -285,7 +285,10 @@ fn given_dash_dash_lines_from_grep_when_ungronned_then_ignored() {
     let output = run_with_stdin(&["-u"], statements);
 
     assert!(output.status.success());
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "{\n  \"a\": 1,\n  \"b\": 2\n}\n");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "{\n  \"a\": 1,\n  \"b\": 2\n}\n"
+    );
 }
 
 #[test]
@@ -410,11 +413,7 @@ fn given_exec_flag_when_gronned_then_runs_command_for_each_line() {
     // stdout reproduces gron's output (one echo per line).
     let output = run_with_stdin(&["-e", "echo"], r#"{"a":1}"#);
 
-    assert!(
-        output.status.success(),
-        "stderr: {}",
-        stderr_text(&output)
-    );
+    assert!(output.status.success(), "stderr: {}", stderr_text(&output));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "json = {};\njson.a = 1;\n"
