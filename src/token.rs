@@ -309,4 +309,100 @@ mod tests {
         assert_eq!(Token::new("=", TokenType::Equals).color_code(), None);
         assert_eq!(Token::new(";", TokenType::Semi).color_code(), None);
     }
+
+    // --- Added tests for coverage gaps ---
+
+    #[test]
+    fn number_to_string_normalizes_positive_exponent() {
+        // serde_json produces e+5, we strip the +
+        let n: serde_json::Number = serde_json::from_str("1e5").unwrap();
+        assert_eq!(number_to_string(&n), "1e5");
+        // Also test large positive exponent
+        let n: serde_json::Number = serde_json::from_str("1e100").unwrap();
+        assert_eq!(number_to_string(&n), "1e100");
+    }
+
+    #[test]
+    fn number_to_string_preserves_negative_exponent() {
+        let n: serde_json::Number = serde_json::from_str("1e-5").unwrap();
+        assert_eq!(number_to_string(&n), "1e-5");
+        let n: serde_json::Number = serde_json::from_str("1.5e-10").unwrap();
+        assert_eq!(number_to_string(&n), "1.5e-10");
+    }
+
+    #[test]
+    fn number_to_string_preserves_decimal_precision() {
+        let n: serde_json::Number = serde_json::from_str("0.10").unwrap();
+        assert_eq!(number_to_string(&n), "0.10");
+        let n: serde_json::Number = serde_json::from_str("1.5000").unwrap();
+        assert_eq!(number_to_string(&n), "1.5000");
+        let n: serde_json::Number = serde_json::from_str("0.0").unwrap();
+        assert_eq!(number_to_string(&n), "0.0");
+    }
+
+    #[test]
+    fn number_to_string_preserves_negative_zero() {
+        let n: serde_json::Number = serde_json::from_str("-0.0").unwrap();
+        assert_eq!(number_to_string(&n), "-0.0");
+        let n: serde_json::Number = serde_json::from_str("-0").unwrap();
+        assert_eq!(number_to_string(&n), "-0");
+    }
+
+    #[test]
+    fn quote_string_escapes_all_control_chars() {
+        // Test various control characters
+        assert_eq!(quote_string("\u{0000}"), "\"\\u0000\"");
+        assert_eq!(quote_string("\u{0007}"), "\"\\u0007\""); // bell
+        assert_eq!(quote_string("\u{000B}"), "\"\\u000B\""); // vertical tab
+        assert_eq!(quote_string("\u{001F}"), "\"\\u001F\""); // unit separator
+        assert_eq!(quote_string("\u{007F}"), "\"\\u007F\""); // DEL
+    }
+
+    #[test]
+    fn quote_string_escapes_unicode_separators() {
+        assert_eq!(quote_string("\u{2028}"), "\"\\u2028\"");
+        assert_eq!(quote_string("\u{2029}"), "\"\\u2029\"");
+    }
+
+    #[test]
+    fn quote_string_keeps_unicode_raw() {
+        // Unicode characters including emoji should remain raw
+        assert_eq!(quote_string("café"), "\"café\"");
+        assert_eq!(quote_string("😀🎉"), "\"😀🎉\"");
+        assert_eq!(quote_string("中文"), "\"中文\"");
+        assert_eq!(quote_string("العربية"), "\"العربية\"");
+    }
+
+    #[test]
+    fn token_format_handles_all_types() {
+        assert_eq!(Token::new("key", TokenType::Bare).format(), "key");
+        assert_eq!(Token::new("0", TokenType::NumericKey).format(), "0");
+        assert_eq!(Token::new("\"q\"", TokenType::QuotedKey).format(), "\"q\"");
+        assert_eq!(Token::new(".", TokenType::Dot).format(), ".");
+        assert_eq!(Token::new("[", TokenType::LBrace).format(), "[");
+        assert_eq!(Token::new("]", TokenType::RBrace).format(), "]");
+        assert_eq!(Token::new("=", TokenType::Equals).format(), " = ");
+        assert_eq!(Token::new(";", TokenType::Semi).format(), ";");
+        assert_eq!(Token::new(",", TokenType::Comma).format(), ",");
+        assert_eq!(Token::new("true", TokenType::True).format(), "true");
+        assert_eq!(Token::new("false", TokenType::False).format(), "false");
+        assert_eq!(Token::new("null", TokenType::Null).format(), "null");
+        assert_eq!(Token::new("[]", TokenType::EmptyArray).format(), "[]");
+        assert_eq!(Token::new("{}", TokenType::EmptyObject).format(), "{}");
+    }
+
+    #[test]
+    fn token_format_color_adds_ansi() {
+        // Tokens with color codes should have ANSI escapes
+        let t = Token::new("key", TokenType::Bare);
+        let colored = t.format_color();
+        assert!(colored.contains('\u{1b}'));
+        assert!(colored.contains("1;34"));
+
+        // Tokens without color codes should NOT have ANSI escapes
+        let t = Token::new(".", TokenType::Dot);
+        let colored = t.format_color();
+        assert!(!colored.contains('\u{1b}'));
+        assert_eq!(colored, ".");
+    }
 }

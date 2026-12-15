@@ -562,4 +562,181 @@ mod tests {
         );
         assert_eq!(lines, ["json = {};", "json.zeta = 1;", "json.alpha = 2;"]);
     }
+
+    // --- Added tests for coverage gaps ---
+
+    #[test]
+    fn gron_json_mode_emits_json_stream() {
+        let out = gron(
+            r#"{"a":1}"#,
+            &Config {
+                color: false,
+                sort: true,
+                json: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(out, ["[[],{}]", "[[\"a\"],1]"]);
+    }
+
+    #[test]
+    fn gron_json_mode_with_color_works() {
+        let out = gron(
+            r#"{"a":1}"#,
+            &Config {
+                color: true,
+                sort: true,
+                json: true,
+            },
+        )
+        .unwrap();
+        // Should contain ANSI escape codes
+        let joined = out.join("\n");
+        assert!(joined.contains('\u{1b}'));
+    }
+
+    #[test]
+    fn gron_stream_json_mode_emits_json_stream() {
+        let out = gron_stream(
+            "{\"a\":1}\n{\"b\":2}\n",
+            &Config {
+                color: false,
+                sort: true,
+                json: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            [
+                "[[],[]]",
+                "[[0],{}]",
+                "[[0,\"a\"],1]",
+                "[[1],{}]",
+                "[[1,\"b\"],2]",
+            ]
+        );
+    }
+
+    #[test]
+    fn gron_stream_line_too_long_fails() {
+        let long_line = "{\"x\":".to_string() + &"a".repeat(1024 * 1024) + "}";
+        let result = gron_stream(
+            &long_line,
+            &Config {
+                color: false,
+                sort: true,
+                json: false,
+            },
+        );
+        assert!(result.is_err());
+        assert!(result.unwrap_err().message.contains("1 MiB limit"));
+    }
+
+    #[test]
+    fn gron_values_empty_line_between_statements_fails() {
+        // Empty line in middle should fail
+        assert!(gron_values("json.a = 1;\n\njson.b = 2;\n").is_err());
+    }
+
+    #[test]
+    fn gron_values_bare_json_only_fails() {
+        // "json" alone after stripping leaves empty statement
+        assert!(gron_values("json\n").is_err());
+    }
+
+    #[test]
+    fn gron_values_json_with_only_punctuation_returns_empty() {
+        // "json;" keeps a Semi token after stripping `json`, so it does not
+        // fail; it simply yields no scalar values.
+        let out = gron_values("json;\n").unwrap();
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn ungron_json_spec_mode_parses_correctly() {
+        let input = "[[],{}]\n[[\"a\"],1]\n";
+        let out = ungron(input, false, true).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&out[0]).unwrap();
+        assert_eq!(parsed["a"], 1);
+    }
+
+    #[test]
+    fn ungron_json_spec_with_color() {
+        let input = "[[],{}]\n[[\"a\"],1]\n";
+        let out = ungron(input, true, true).unwrap();
+        assert!(out[0].contains('\u{1b}'));
+    }
+
+    #[test]
+    fn ungron_empty_input_fails() {
+        let result = ungron("", false, false);
+        assert!(result.is_err());
+        assert!(result
+            .unwrap_err()
+            .message
+            .contains("no statements were parsed"));
+    }
+
+    #[test]
+    fn ungron_line_too_long_fails() {
+        let long_line = "json.x = ".to_string() + &"a".repeat(1024 * 1024) + ";";
+        let result = ungron(&long_line, false, false);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().message.contains("1 MiB limit"));
+    }
+
+    #[test]
+    fn gron_values_handles_minus_zero() {
+        let out = gron_values("json.x = -0;\n").unwrap();
+        assert_eq!(out, ["-0"]);
+    }
+
+    #[test]
+    fn gron_values_handles_scientific_notation() {
+        let out = gron_values("json.x = 1e5;\njson.y = -2.5e-3;\n").unwrap();
+        assert_eq!(out, ["1e5", "-2.5e-3"]);
+    }
+
+    #[test]
+    fn gron_values_handles_huge_numbers() {
+        let out = gron_values("json.x = 123456789012345678901234567890;\n").unwrap();
+        assert_eq!(out, ["123456789012345678901234567890"]);
+    }
+
+    #[test]
+    fn gron_stream_handles_top_level_scalar() {
+        let out = gron_stream(
+            "42\n\"hello\"\n",
+            &Config {
+                color: false,
+                sort: true,
+                json: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(out, ["json = [];", "json[0] = 42;", "json[1] = \"hello\";"]);
+    }
+
+    #[test]
+    fn gron_stream_handles_null_top_level() {
+        let out = gron_stream(
+            "null\n[]\n{}\n",
+            &Config {
+                color: false,
+                sort: true,
+                json: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            [
+                "json = [];",
+                "json[0] = null;",
+                "json[1] = [];",
+                "json[2] = {};"
+            ]
+        );
+    }
 }

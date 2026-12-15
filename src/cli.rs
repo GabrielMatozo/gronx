@@ -193,3 +193,44 @@ pub fn run() -> i32 {
         Err(e) => report_error(&e),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cli_with(ungron: bool, values: bool, colorize: bool, monochrome: bool) -> Cli {
+        Cli {
+            ungron,
+            values,
+            colorize,
+            monochrome,
+            stream: false,
+            json: false,
+            no_sort: false,
+            exec: None,
+            input: None,
+        }
+    }
+
+    #[test]
+    fn color_enabled_forced_on_by_colorize() {
+        let cli = cli_with(false, false, true, false);
+        assert!(cli.color_enabled());
+        // even with monochrome set, colorize takes precedence
+        let cli = cli_with(false, false, true, true);
+        assert!(cli.color_enabled());
+    }
+
+    #[test]
+    fn color_enabled_forced_off_by_monochrome() {
+        let cli = cli_with(false, false, false, true);
+        assert!(!cli.color_enabled());
+    }
+
+    #[test]
+    fn color_enabled_defaults_to_tty_and_no_color() {
+        // In tests stdout is not a TTY, so it should be off unless a flag forces it.
+        let cli = cli_with(false, false, false, false);
+        assert!(!cli.color_enabled());
+    }
+}

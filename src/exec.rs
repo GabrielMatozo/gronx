@@ -132,4 +132,66 @@ mod tests {
     fn empty_command_returns_empty_vec() {
         assert!(split_words("   ").is_empty());
     }
+
+    // --- Added tests for coverage gaps ---
+
+    #[test]
+    fn splits_backslash_escape_outside_quotes() {
+        // \ followed by space/newline outside quotes becomes literal
+        assert_eq!(split_words(r"cmd a\ b"), ["cmd", "a b"]);
+        assert_eq!(split_words(r"cmd foo\bar"), ["cmd", "foobar"]);
+    }
+
+    #[test]
+    fn splits_escape_inside_double_quotes() {
+        // Inside double quotes, \ escapes the next char (backslash dropped)
+        assert_eq!(split_words(r#"cmd "a\"b""#), ["cmd", "a\"b"]);
+        // `\n` inside double quotes: `\` escapes `n`, producing a literal `n`
+        assert_eq!(split_words(r#"cmd "x\n""#), ["cmd", "xn"]);
+        // escaped backslash `\\` produces a single backslash
+        assert_eq!(split_words(r#"cmd "x\\""#), ["cmd", "x\\"]);
+        // a trailing backslash with no following char is dropped
+        assert_eq!(split_words(r#"cmd "a\"#), ["cmd", "a"]);
+    }
+
+    #[test]
+    fn splits_no_escape_inside_single_quotes() {
+        // Inside single quotes the backslash is literal (no escaping).
+        // `\'` keeps the backslash: the single quote does not need escaping
+        // in the same way as double quotes, so `a\'b` -> `a\b`.
+        assert_eq!(split_words(r"cmd 'a\'b'"), ["cmd", "a\\b"]);
+        // `\n` is kept literally as backslash + n
+        assert_eq!(split_words(r"cmd 'a\nb'"), ["cmd", "a\\nb"]);
+        // `\\` is kept literally as two backslashes
+        assert_eq!(split_words(r"cmd 'a\\b'"), ["cmd", "a\\\\b"]);
+    }
+
+    #[test]
+    fn splits_whitespace_ends_word() {
+        assert_eq!(split_words("a   b\tc\n d"), ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn splits_empty_command_error() {
+        let result = exec_lines("", &["line".to_string()]);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("empty command"));
+    }
+
+    #[test]
+    fn splits_exec_failure() {
+        // Use a command that fails
+        let result = exec_lines("false", &["line".to_string()]);
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(err.contains("command 'false' exited with"));
+        assert!(err.contains("line: line"));
+    }
+
+    #[test]
+    fn splits_exec_with_args_and_quotes() {
+        // Test --exec with complex command line
+        let result = exec_lines(r#"echo "hello world""#, &["test".to_string()]);
+        assert!(result.is_ok());
+    }
 }

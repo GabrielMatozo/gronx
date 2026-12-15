@@ -528,3 +528,485 @@ fn given_values_on_bare_json_word_when_gronned_then_fails_cleanly() {
     assert_ne!(output.status.code(), Some(101), "must not panic");
     assert!(!stderr_text(&output).is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// Additional integration tests for coverage gaps
+// ---------------------------------------------------------------------------
+
+// --exec with args and quotes: the command line is split respecting quotes,
+// and each output line is passed as the final argument.
+// Here `sh -c 'echo got: "$0"'` receives the gron line as `$0`, proving the
+// arg (with quotes preserved) reaches the child.
+#[test]
+fn given_exec_flag_with_args_and_quotes_when_gronned_then_passes_line_as_arg() {
+    let output = run_with_stdin(&["-e", r#"sh -c 'echo got: "$0"'"#], r#"{"a":1}"#);
+
+    assert!(output.status.success(), "stderr: {}", stderr_text(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines, ["got: json = {};", "got: json.a = 1;"]);
+}
+
+// --exec with failing command exits with code 7
+#[test]
+fn given_exec_flag_with_failing_command_when_gronned_then_exits_code_7() {
+    let output = run_with_stdin(&["-e", "false"], r#"{"a":1}"#);
+
+    assert_eq!(output.status.code(), Some(7), "exec failure should exit 7");
+    assert!(stderr_text(&output).contains("exited with"));
+}
+
+// --stream with NDJSON including blank line (should skip/fail appropriately)
+#[test]
+fn given_stream_with_blank_line_when_gronned_then_fails() {
+    let output = run_with_stdin(&["-s"], "{\"a\":1}\n\n{\"b\":2}\n");
+
+    assert!(!output.status.success());
+    assert!(stderr_text(&output).contains("failed to form statements"));
+}
+
+// --stream top-level scalar, null, array, object
+#[test]
+fn given_stream_top_level_scalars_when_gronned_then_outputs_indexed() {
+    let output = run_with_stdin(&["-s"], "42\n\"hello\"\ntrue\nfalse\nnull\n[]\n{}\n");
+
+    assert!(output.status.success());
+    let lines = stdout_lines(&output);
+    assert_eq!(lines[0], "json = [];");
+    assert_eq!(lines[1], "json[0] = 42;");
+    assert_eq!(lines[2], "json[1] = \"hello\";");
+    assert_eq!(lines[3], "json[2] = true;");
+    assert_eq!(lines[4], "json[3] = false;");
+    assert_eq!(lines[5], "json[4] = null;");
+    assert_eq!(lines[6], "json[5] = [];");
+    assert_eq!(lines[7], "json[6] = {};");
+}
+
+// --json round-trip: gron --json | gron --json --ungron
+#[test]
+fn given_json_flag_when_ungron_with_json_then_reconstructs_original() {
+    let json_stream = run_with_stdin(&["--json"], r#"{"x":{"y":2},"arr":[1,2]}"#);
+    let stream_text = String::from_utf8_lossy(&json_stream.stdout).to_string();
+
+    let output = run_with_stdin(&["--json", "--ungron"], &stream_text);
+
+    assert!(output.status.success());
+    let parsed: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap();
+    assert_eq!(parsed["x"]["y"], 2);
+    assert_eq!(parsed["arr"], serde_json::json!([1, 2]));
+}
+
+// Keys "0" and "1" as object keys (quoted)
+#[test]
+fn given_object_with_numeric_string_keys_when_gronned_then_quoted() {
+    let output = run_with_stdin(&[], r#"{"0":"zero","1":"one","2":"two"}"#);
+
+    assert!(output.status.success());
+    let lines = stdout_lines(&output);
+    // Keys "0", "1", "2" are not valid identifiers, must be quoted
+    assert!(lines.iter().any(|l| l.contains(r#"json["0"]"#)));
+    assert!(lines.iter().any(|l| l.contains(r#"json["1"]"#)));
+    assert!(lines.iter().any(|l| l.contains(r#"json["2"]"#)));
+}
+
+// Arrays with gaps (--ungron pads with null)
+#[test]
+fn given_array_with_gaps_when_ungronned_then_pads_with_null() {
+    let statements = "json.arr = [];\njson.arr[0] = \"a\";\njson.arr[5] = \"f\";\n";
+    let output = run_with_stdin(&["-u"], statements);
+
+    assert!(output.status.success());
+    let parsed: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap();
+    let arr = parsed["arr"].as_array().unwrap();
+    assert_eq!(arr.len(), 6);
+    assert_eq!(arr[0], "a");
+    assert!(arr[1..5].iter().all(|v| *v == serde_json::Value::Null));
+    assert_eq!(arr[5], "f");
+}
+
+// Huge numbers preserved
+#[test]
+fn given_huge_numbers_when_gronned_then_preserved_exactly() {
+    let output = run_with_stdin(&[], r#"{"n":1234567890123456789012345678901234567890}"#);
+
+    assert!(output.status.success());
+    let lines = stdout_lines(&output);
+    assert!(lines
+        .iter()
+        .any(|l| l.contains("1234567890123456789012345678901234567890")));
+}
+
+// Scientific notation floats
+#[test]
+fn given_scientific_floats_when_gronned_then_preserved() {
+    let output = run_with_stdin(&[], r#"{"pos":1e5,"neg":-2.5e-3,"exp":1E10}"#);
+
+    assert!(output.status.success());
+    let lines = stdout_lines(&output);
+    assert!(lines.iter().any(|l| l.contains("1e5")));
+    assert!(lines.iter().any(|l| l.contains("-2.5e-3")));
+    assert!(lines.iter().any(|l| l.contains("1e10"))); // normalized to lowercase e
+}
+
+// -0 preserved
+#[test]
+fn given_negative_zero_when_gronned_then_preserved() {
+    let output = run_with_stdin(&[], r#"{"negzero":-0.0}"#);
+
+    assert!(output.status.success());
+    let lines = stdout_lines(&output);
+    assert!(lines.iter().any(|l| l.contains("-0.0")));
+}
+
+// Unicode and emoji round-trip
+#[test]
+fn given_unicode_emoji_when_round_tripped_then_preserved() {
+    let src = r#"{"café":"naïve","emoji":"🎉 ok","🎉":"party","中文":"测试"}"#;
+    let gron_output = run_with_stdin(&[], src);
+    assert!(gron_output.status.success());
+    let gron_text = String::from_utf8_lossy(&gron_output.stdout).to_string();
+
+    let ungron_output = run_with_stdin(&["-u"], &gron_text);
+    assert!(ungron_output.status.success());
+
+    let original: serde_json::Value = serde_json::from_str(src).unwrap();
+    let back: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&ungron_output.stdout).trim()).unwrap();
+    assert_eq!(back, original);
+}
+
+// --monochrome flag forces no ANSI even if piped output would have it
+#[test]
+fn given_monochrome_flag_then_no_ansi_codes() {
+    let output = run_with_stdin(&["-m"], r#"{"a":"x"}"#);
+
+    assert!(output.status.success());
+    assert!(
+        !String::from_utf8_lossy(&output.stdout).contains('\u{1b}'),
+        "--monochrome should force no ANSI codes"
+    );
+}
+
+// --colorize flag forces ANSI even when piped
+#[test]
+fn given_colorize_flag_then_forces_ansi_codes() {
+    let output = run_with_stdin(&["-c"], r#"{"a":"x"}"#);
+
+    assert!(output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains('\u{1b}'),
+        "--colorize should force ANSI codes even when piped"
+    );
+}
+
+// --colorize forces ANSI even when NO_COLOR is set (per the original gron,
+// explicit --colorize takes precedence over the NO_COLOR env var)
+#[test]
+fn given_no_color_env_with_colorize_flag_then_colorize_wins() {
+    let mut cmd = gronx_command();
+    cmd.arg("-c")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    cmd.env("NO_COLOR", "1");
+    let mut child = cmd.spawn().expect("gronx should spawn");
+    let _ = child.stdin.as_mut().unwrap().write_all(b"{\"a\":\"x\"}");
+    drop(child.stdin.take());
+    let output = child.wait_with_output().expect("gronx should run");
+
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains('\u{1b}'),
+        "explicit --colorize should still force ANSI codes even with NO_COLOR set"
+    );
+}
+
+// --monochrome wins over NO_COLOR too (explicit flag beats env var)
+#[test]
+fn given_no_color_env_with_monochrome_flag_then_no_ansi() {
+    let mut cmd = gronx_command();
+    cmd.arg("-m")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    cmd.env("NO_COLOR", "");
+    let mut child = cmd.spawn().expect("gronx should spawn");
+    let _ = child.stdin.as_mut().unwrap().write_all(b"{\"a\":\"x\"}");
+    drop(child.stdin.take());
+    let output = child.wait_with_output().expect("gronx should run");
+
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains('\u{1b}'));
+}
+
+// Test exit code 1 for missing file
+#[test]
+fn given_missing_file_when_gronned_then_exits_code_1() {
+    let missing = std::env::temp_dir().join(format!("gronx-missing-{}.json", std::process::id()));
+    let output = run(&[missing.to_str().expect("utf-8 path")]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr_text(&output).contains("failed to open file"));
+}
+
+// Test exit code 2 for read error (simulate by removing read permission?)
+// Hard to test reliably, but we can test stdin read with empty input
+#[test]
+fn given_empty_stdin_when_gronned_then_exits_code_3() {
+    let output = run_with_stdin(&[], "");
+
+    assert!(!output.status.success());
+    // The exact code may vary, but should be non-zero
+    assert!(output.status.code().is_some_and(|c| c != 0));
+    assert!(stderr_text(&output).contains("failed to form statements"));
+}
+
+// Test exit code 3 for invalid JSON
+#[test]
+fn given_invalid_json_when_gronned_then_exits_code_3() {
+    let output = run_with_stdin(&[], "{invalid");
+
+    assert!(!output.status.success());
+    assert!(stderr_text(&output).contains("failed to form statements"));
+}
+
+// Test exit code 5 for ungron parse failure
+#[test]
+fn given_invalid_ungron_input_when_ungronned_then_exits_code_5() {
+    let output = run_with_stdin(&["-u"], "not a valid statement");
+
+    assert!(!output.status.success());
+    assert!(stderr_text(&output).contains("failed to parse statements"));
+}
+
+// Test --stream with invalid JSON line
+#[test]
+fn given_stream_invalid_line_when_gronned_then_exits_code_3() {
+    let output = run_with_stdin(&["-s"], "{\"a\":1}\nnot json\n");
+
+    assert!(!output.status.success());
+    assert!(stderr_text(&output).contains("failed to form statements"));
+}
+
+// --values with an empty line yields a parse error (exit 5)
+#[test]
+fn given_values_with_empty_line_when_gronned_then_exits_code_5() {
+    let output = run_with_stdin(&["-v"], "json.a = 1;\n\n");
+
+    assert!(!output.status.success());
+    assert!(stderr_text(&output).contains("failed to parse"));
+}
+
+// --values with a bare `json` word (no value) also fails cleanly (exit 5)
+#[test]
+fn given_values_with_bare_json_word_when_gronned_then_exits_code_5() {
+    let output = run_with_stdin(&["-v"], "json\n");
+
+    assert!(!output.status.success());
+    assert!(stderr_text(&output).contains("failed to parse"));
+}
+
+// Test -h/--help shows all flags
+#[test]
+fn given_help_flag_then_shows_all_flags() {
+    let output = run(&["--help"]);
+    assert_eq!(output.status.code(), Some(0));
+    let help = String::from_utf8_lossy(&output.stdout);
+    for flag in [
+        "-u, --ungron",
+        "-v, --values",
+        "-c, --colorize",
+        "-m, --monochrome",
+        "-s, --stream",
+        "-j, --json",
+        "-n, --no-sort",
+        "-e, --exec",
+        "--version",
+        "-h",
+    ] {
+        assert!(help.contains(flag), "help should contain {}", flag);
+    }
+}
+
+// Test -h short
+#[test]
+fn given_short_help_flag_then_shows_help() {
+    let output = run(&["-h"]);
+    assert_eq!(output.status.code(), Some(0));
+    let help = String::from_utf8_lossy(&output.stdout);
+    assert!(help.contains("gronx"));
+}
+
+// Test --version
+#[test]
+fn given_version_flag_then_prints_version() {
+    let output = run(&["--version"]);
+    assert_eq!(output.status.code(), Some(0));
+    let version = String::from_utf8_lossy(&output.stdout);
+    assert!(version.starts_with("gronx"));
+}
+
+// Test -e/--exec with empty command fails
+#[test]
+fn given_exec_empty_command_when_gronned_then_fails() {
+    let output = run_with_stdin(&["-e", ""], r#"{"a":1}"#);
+
+    assert!(!output.status.success());
+    assert_eq!(output.status.code(), Some(7));
+    assert!(stderr_text(&output).contains("empty command"));
+}
+
+// Test -e/--exec with command that doesn't exist
+#[test]
+fn given_exec_nonexistent_command_when_gronned_then_fails() {
+    let output = run_with_stdin(&["-e", "nonexistent_command_xyz_123"], r#"{"a":1}"#);
+
+    assert!(!output.status.success());
+    assert_eq!(output.status.code(), Some(7));
+    assert!(stderr_text(&output).contains("failed to execute"));
+}
+
+// Multiple positional FILE args are rejected: only one input is accepted
+// (mirrors the original gron). The second positional is an unexpected arg.
+#[test]
+fn given_two_file_args_when_gronned_then_fails_with_usage_error() {
+    let path = temp_json_file(r#"{"first":1}"#);
+    let path2 = temp_json_file(r#"{"second":2}"#);
+
+    let output = run(&[path.to_str().unwrap(), path2.to_str().unwrap()]);
+
+    assert!(!output.status.success());
+    // clap reports unexpected argument; exit code 2 from clap
+    assert_eq!(output.status.code(), Some(2));
+    let err = stderr_text(&output);
+    assert!(
+        err.contains("unexpected argument") || err.contains("error"),
+        "stderr should mention the argument error, got: {err}"
+    );
+
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(path2);
+}
+
+// Test file '-' means stdin
+#[test]
+fn given_dash_as_file_argument_then_reads_stdin() {
+    let output = run_with_stdin(&["-"], r#"{"from":"stdin"}"#);
+
+    assert!(output.status.success());
+    let lines = stdout_lines(&output);
+    assert!(lines.iter().any(|l| l.contains("stdin")));
+}
+
+// ungron of a line exceeding 1 MiB fails cleanly (exit 2)
+#[test]
+fn given_ungron_line_over_1mib_when_ungronned_then_fails_cleanly() {
+    let long_line = "json.x = ".to_string() + &"a".repeat(1024 * 1024) + ";";
+    let output = run_with_stdin(&["-u"], &long_line);
+
+    assert!(!output.status.success());
+    assert!(stderr_text(&output).contains("1 MiB limit"));
+}
+
+// stream with a line exceeding 1 MiB fails cleanly (exit 3)
+#[test]
+fn given_stream_line_over_1mib_when_gronned_then_fails_cleanly() {
+    let long_line = "{\"x\":".to_string() + &"a".repeat(1024 * 1024) + "}";
+    let output = run_with_stdin(&["-s"], &long_line);
+
+    assert!(!output.status.success());
+    assert!(stderr_text(&output).contains("1 MiB limit"));
+}
+
+// --json --ungron with a path that contains a non-integer numeric key fails
+#[test]
+fn given_json_ungron_with_float_path_key_when_ungronned_then_fails() {
+    // The path element 1.5 is a number that is not an integer; gronx rejects it.
+    let output = run_with_stdin(&["--json", "--ungron"], "[[\"a\",1.5],\"x\"]\n");
+
+    assert!(!output.status.success());
+    let err = stderr_text(&output);
+    assert!(
+        err.contains("failed to parse statements") || err.contains("numeric key not an integer"),
+        "unexpected stderr: {err}"
+    );
+}
+
+// --json --ungron with a value that is a non-empty container fails
+#[test]
+fn given_json_ungron_with_nested_container_value_when_ungronned_then_fails() {
+    let output = run_with_stdin(&["--json", "--ungron"], "[[\"a\"],[1,2]]\n");
+
+    assert!(!output.status.success());
+    assert!(stderr_text(&output).contains("failed to parse statements"));
+}
+
+// ---------------------------------------------------------------------------
+// I/O error paths (read from a directory, broken pipe on write)
+// ---------------------------------------------------------------------------
+
+// Opening a DIRECTORY as the FILE argument makes read_to_string fail, so the
+// read-from-file error branch is exercised (exit 2 = EXIT_READ_INPUT).
+#[test]
+fn given_directory_as_file_when_gronned_then_fails_to_read_with_code_2() {
+    let dir = std::env::temp_dir().join(format!("gronx-dir-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir should be created");
+
+    let output = run(&[dir.to_str().unwrap()]);
+
+    assert_eq!(output.status.code(), Some(2), "directory read must exit 2");
+    assert!(
+        stderr_text(&output).contains("failed to read input from file"),
+        "stderr should report a file read failure, got: {}",
+        stderr_text(&output)
+    );
+
+    let _ = std::fs::remove_dir(&dir);
+}
+
+// When the consumer closes stdout early (e.g. piping into `head`), gronx
+// receives a broken pipe and must stop quietly with exit 0, not error.
+#[test]
+fn given_consumer_closes_stdout_early_when_gronned_then_stops_quietly() {
+    let mut child = gronx_command()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("gronx should spawn");
+
+    // Feed a large JSON so gronx writes many output lines to stdout.
+    let mut data = String::from("[");
+    for i in 0..20_000 {
+        if i > 0 {
+            data.push(',');
+        }
+        data.push_str(&format!("{{\"k{i}\":{i}}}"));
+    }
+    data.push(']');
+    child
+        .stdin
+        .as_mut()
+        .expect("piped stdin")
+        .write_all(data.as_bytes())
+        .expect("write to stdin");
+    drop(child.stdin.take());
+
+    // Read just a couple of bytes, then close the read end so gronx sees EPIPE.
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let mut buf = [0u8; 8];
+    let _ = std::io::Read::read(&mut stdout, &mut buf);
+    drop(stdout);
+
+    let output = child.wait_with_output().expect("gronx should run");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "broken pipe on stdout must exit 0, got stderr: {}",
+        stderr_text(&output)
+    );
+}

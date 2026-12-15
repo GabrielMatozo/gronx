@@ -103,6 +103,11 @@ pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
 
     let mut keys: Vec<Key> = Vec::new();
     loop {
+        if ts.is_empty() {
+            // We consumed the whole path without finding a value; this is not
+            // a valid assignment (e.g. just "not" or "json.a" with no `= value`).
+            return Err(fatal("statement has no value"));
+        }
         let t = &ts[0];
         match t.typ {
             TokenType::Bare => {
@@ -736,5 +741,417 @@ mod tests {
             result.is_ok(),
             "depth at the limit should be accepted, got {result:?}"
         );
+    }
+
+    // --- Added tests for coverage gaps ---
+
+    #[test]
+    fn ungron_tokens_quoted_key_with_escapes() {
+        // Test quoted key parsing with escaped chars
+        let tokens = statement_from_string(r#"json["a\"b"] = 1;"#);
+        let result = ungron_tokens(&tokens).unwrap();
+        assert_eq!(result["json"]["a\"b"], 1);
+    }
+
+    #[test]
+    fn ungron_tokens_numeric_key_parsing() {
+        let tokens = statement_from_string("json[42] = \"x\";");
+        let result = ungron_tokens(&tokens).unwrap();
+        assert_eq!(result["json"][42], "x");
+    }
+
+    #[test]
+    fn ungron_tokens_path_with_bare_and_brackets() {
+        let tokens = statement_from_string("json.foo[0].bar = 1;");
+        let result = ungron_tokens(&tokens).unwrap();
+        assert_eq!(result["json"]["foo"][0]["bar"], 1);
+    }
+
+    #[test]
+    fn ungron_tokens_skips_leading_punctuation() {
+        // Leading dots and brackets should be skipped; the leading dot is ignored
+        let tokens = statement_from_string(".json.a = 1;");
+        let result = ungron_tokens(&tokens).unwrap();
+        // .json.a = 1; becomes path json.a (the leading dot is skipped)
+        assert_eq!(result["json"]["a"], 1);
+    }
+
+    #[test]
+    fn ungron_tokens_error_token_is_fatal() {
+        let tokens = statement_from_string("json.. = 1;");
+        let result = ungron_tokens(&tokens);
+        assert!(matches!(result, Err(UngronError::Fatal(_))));
+    }
+
+    #[test]
+    fn ungron_tokens_invalid_quoted_key_is_fatal() {
+        // A quoted key whose content is not valid JSON (invalid escape) is a
+        // fatal parse error, not a panic.
+        let tokens = statement_from_string(r#"json["bad\x"] = 1;"#);
+        let result = ungron_tokens(&tokens);
+        assert!(
+            matches!(&result, Err(UngronError::Fatal(msg)) if msg.contains("invalid quoted key")),
+            "expected a clean quoted-key error, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn ungron_tokens_dot_path_depth_overflow_is_fatal() {
+        // A deeply nested dot path (`json.a.a.a...`) exceeds the depth limit via
+        // the Bare-key branch, not just the numeric `[0]` branch.
+        let depth = super::MAX_UNGRON_DEPTH + 1;
+        let handle = std::thread::Builder::new()
+            .name("dot-depth".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || {
+                let mut path = String::from("json");
+                for _ in 0..depth {
+                    path.push_str(".a");
+                }
+                path.push_str(" = 1;");
+                let tokens = statement_from_string(&path);
+                ungron_tokens(&tokens)
+            })
+            .expect("spawn dot-depth thread");
+
+        let result = handle.join().expect("dot-depth thread should not panic");
+        assert!(
+            matches!(&result, Err(UngronError::Fatal(msg)) if msg.contains("depth")),
+            "expected a clean depth error, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn ungron_tokens_quoted_path_depth_overflow_is_fatal() {
+        // A deeply nested quoted-key path (`json["a"]["a"]...`) exceeds the
+        // depth limit via the QuotedKey branch.
+        let depth = super::MAX_UNGRON_DEPTH + 1;
+        let handle = std::thread::Builder::new()
+            .name("quoted-depth".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || {
+                let mut path = String::from("json");
+                for _ in 0..depth {
+                    path.push_str("[\"a\"]");
+                }
+                path.push_str(" = 1;");
+                let tokens = statement_from_string(&path);
+                ungron_tokens(&tokens)
+            })
+            .expect("spawn quoted-depth thread");
+
+        let result = handle.join().expect("quoted-depth thread should not panic");
+        assert!(
+            matches!(&result, Err(UngronError::Fatal(msg)) if msg.contains("depth")),
+            "expected a clean depth error, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn ungron_tokens_invalid_integer_key_is_fatal() {
+        // A numeric path key that is not a valid unsigned integer is fatal.
+        // Build the token stream by hand so the key text is non-numeric.
+        let tokens = vec![
+            Token::new("json", TokenType::Bare),
+            Token::new("[", TokenType::LBrace),
+            Token::new("12x", TokenType::NumericKey),
+            Token::new("]", TokenType::RBrace),
+            Token::new("=", TokenType::Equals),
+            Token::new("1", TokenType::Number),
+            Token::new(";", TokenType::Semi),
+        ];
+        let result = ungron_tokens(&tokens);
+        assert!(
+            matches!(&result, Err(UngronError::Fatal(msg)) if msg.contains("invalid integer key")),
+            "expected a clean integer-key error, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn ungron_tokens_empty_value_is_error() {
+        // Statement with no value token
+        let tokens = statement_from_string("json.a = ;");
+        let result = ungron_tokens(&tokens);
+        assert!(matches!(result, Err(UngronError::Fatal(_))));
+    }
+
+    #[test]
+    fn ungron_error_display_for_recoverable() {
+        // The Display impl for a Recoverable error renders just its message.
+        let err = UngronError::Recoverable("empty input");
+        assert_eq!(err.to_string(), "empty input");
+        // And a Fatal error renders its message too.
+        let err = UngronError::Fatal("boom".to_string());
+        assert_eq!(err.to_string(), "boom");
+    }
+
+    #[test]
+    fn ungron_tokens_path_only_without_value_fails_cleanly() {
+        // A path with no value (e.g. just "not") must NOT panic; it should
+        // fail with a clean fatal error.
+        let tokens = statement_from_string("not");
+        let result = ungron_tokens(&tokens);
+        assert!(
+            matches!(&result, Err(UngronError::Fatal(msg)) if msg.contains("no value")),
+            "expected a clean 'no value' error, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn ungron_tokens_nested_path_only_without_value_fails_cleanly() {
+        // "json.a" (path only, no value) previously panicked on the empty tail.
+        let tokens = statement_from_string("json.a");
+        let result = ungron_tokens(&tokens);
+        assert!(
+            matches!(&result, Err(UngronError::Fatal(msg)) if msg.contains("no value")),
+            "expected a clean 'no value' error, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn ungron_tokens_unexpected_token_type() {
+        // A token that doesn't fit any expected type
+        let tokens = statement_from_string("json@ = 1;"); // @ is not valid
+        let result = ungron_tokens(&tokens);
+        assert!(matches!(result, Err(UngronError::Fatal(_))));
+    }
+
+    #[test]
+    fn recursive_merge_objects() {
+        let a = serde_json::json!({"a": 1, "b": {"x": 10}});
+        let b = serde_json::json!({"b": {"y": 20}, "c": 3});
+        let merged = recursive_merge(a, b).unwrap();
+        assert_eq!(merged["a"], 1);
+        assert_eq!(merged["b"]["x"], 10);
+        assert_eq!(merged["b"]["y"], 20);
+        assert_eq!(merged["c"], 3);
+    }
+
+    #[test]
+    fn recursive_merge_arrays_pad_with_null() {
+        let a = serde_json::json!([1, 2]);
+        let b = serde_json::json!([null, 3, 4]);
+        let merged = recursive_merge(a, b).unwrap();
+        assert_eq!(merged[0], 1);
+        assert_eq!(merged[1], 3);
+        assert_eq!(merged[2], 4);
+    }
+
+    #[test]
+    fn recursive_merge_array_with_nested_objects() {
+        let a = serde_json::json!([{"x": 1}]);
+        let b = serde_json::json!([{"y": 2}]);
+        let merged = recursive_merge(a, b).unwrap();
+        assert_eq!(merged[0]["x"], 1);
+        assert_eq!(merged[0]["y"], 2);
+    }
+
+    #[test]
+    fn recursive_merge_scalar_overwrites() {
+        let a = serde_json::json!(42);
+        let b = serde_json::json!("hello");
+        let merged = recursive_merge(a, b).unwrap();
+        assert_eq!(merged, "hello");
+    }
+
+    #[test]
+    fn recursive_merge_object_with_non_object_is_fatal() {
+        let a = serde_json::json!({"a": 1});
+        let b = serde_json::json!(42); // object vs scalar mismatch
+        let result = recursive_merge(a, b);
+        assert!(
+            matches!(&result, Err(UngronError::Fatal(msg)) if msg.contains("cannot merge object with non-object")),
+            "expected a clean merge error, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn recursive_merge_array_with_non_array_is_fatal() {
+        let a = serde_json::json!([1, 2]);
+        let b = serde_json::json!("x"); // array vs scalar mismatch
+        let result = recursive_merge(a, b);
+        assert!(
+            matches!(&result, Err(UngronError::Fatal(msg)) if msg.contains("cannot merge array with non-array")),
+            "expected a clean merge error, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn recursive_merge_array_with_nested_objects_merges() {
+        let a = serde_json::json!({"arr": [{"x": 1, "z": 9}]});
+        let b = serde_json::json!({"arr": [{"y": 2}]});
+        let merged = recursive_merge(a, b).unwrap();
+        assert_eq!(merged["arr"][0]["x"], 1);
+        assert_eq!(merged["arr"][0]["y"], 2);
+        assert_eq!(merged["arr"][0]["z"], 9);
+    }
+
+    #[test]
+    fn recursive_merge_depth_overflow_is_fatal() {
+        // Merging values nested deeper than MAX_UNGRON_DEPTH must hit the depth
+        // guard inside `recursive_merge_depth` and fail cleanly (not overflow).
+        let depth = super::MAX_UNGRON_DEPTH + 4;
+        let handle = std::thread::Builder::new()
+            .name("merge-depth".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || {
+                let mut a = serde_json::json!({"leaf": 1});
+                let mut b = serde_json::json!({"other": 2});
+                for _ in 0..depth {
+                    a = serde_json::json!({"a": a});
+                    b = serde_json::json!({"a": b});
+                }
+                recursive_merge(a, b)
+            })
+            .expect("spawn merge-depth thread");
+
+        let result = handle.join().expect("merge-depth thread should not panic");
+        assert!(
+            matches!(&result, Err(UngronError::Fatal(msg)) if msg.contains("depth")),
+            "expected a clean depth error from recursive_merge, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn to_interface_strips_json_wrapper() {
+        let ss: Vec<Statement> = vec![
+            statement_from_string("json = {};"),
+            statement_from_string("json.a = 1;"),
+        ];
+        let result = to_interface(&ss).unwrap();
+        assert_eq!(result["a"], 1);
+    }
+
+    #[test]
+    fn to_interface_keeps_other_root_keys() {
+        let ss: Vec<Statement> = vec![
+            statement_from_string("json = {};"),
+            statement_from_string("other = 2;"),
+        ];
+        let result = to_interface(&ss).unwrap();
+        // With more than just the "json" key, the root wrapper is kept as-is
+        let obj = result.as_object().unwrap();
+        assert!(obj.contains_key("json"));
+        assert_eq!(result["other"], 2);
+    }
+
+    #[test]
+    fn statement_from_json_spec_all_value_types() {
+        // Test all value types in JSON spec
+        let tests: Vec<(&str, Value)> = vec![
+            ("[[\"a\"],true]", serde_json::json!(true)),
+            ("[[\"a\"],false]", serde_json::json!(false)),
+            ("[[\"a\"],null]", serde_json::json!(null)),
+            ("[[\"a\"],42]", serde_json::json!(42)),
+            ("[[\"a\"],1.5]", serde_json::json!(1.5)),
+            ("[[\"a\"],\"hello\"]", serde_json::json!("hello")),
+            ("[[\"a\"],[]]", serde_json::json!([])),
+            ("[[\"a\"],{}]", serde_json::json!({})),
+        ];
+
+        for (spec, expected) in tests {
+            let stmt = statement_from_json_spec(spec).unwrap();
+            let tokens: Vec<Token> = stmt;
+            let value = ungron_tokens(&tokens).unwrap();
+            // ungron_tokens keeps the `json` wrapper; unwrap it first
+            assert_eq!(value["json"]["a"], expected, "spec={}", spec);
+        }
+    }
+
+    #[test]
+    fn statement_from_json_spec_rejects_complex_values() {
+        // Non-scalar, non-empty-container values should be rejected
+        assert!(statement_from_json_spec("[[\"a\"],[1,2]]").is_err());
+        assert!(statement_from_json_spec("[[\"a\"],{\"b\":1}]").is_err());
+    }
+
+    #[test]
+    fn statement_from_json_spec_rejects_invalid_layouts() {
+        // Top-level must be a 2-element [path, value] array.
+        assert_eq!(
+            statement_from_json_spec(r#"{"a":1}"#),
+            Err("invalid JSON layout: expected [path, value]".to_string())
+        );
+        assert_eq!(
+            statement_from_json_spec(r#"[1,2,3]"#),
+            Err("invalid JSON layout: expected array with 2 elements".to_string())
+        );
+        // path must itself be an array
+        assert_eq!(
+            statement_from_json_spec(r#"["a",1]"#),
+            Err("invalid JSON layout: path must be an array".to_string())
+        );
+    }
+
+    #[test]
+    fn statement_from_json_spec_rejects_bad_path_elements() {
+        // A numeric path element that is not an integer is rejected.
+        assert_eq!(
+            statement_from_json_spec(r#"[[1.5],"x"]"#),
+            Err("invalid JSON layout: path numeric key not an integer `1.5`".to_string())
+        );
+        // A path element that is neither string nor number is rejected.
+        assert_eq!(
+            statement_from_json_spec(r#"[[true],"x"]"#),
+            Err("invalid JSON layout: path elements must be string or number".to_string())
+        );
+    }
+
+    #[test]
+    fn statement_from_json_spec_accepts_negative_integer_path_key() {
+        // A negative integer path key is legal (encoded via as_i64).
+        let stmt = statement_from_json_spec(r#"[[-3],"x"]"#).unwrap();
+        assert!(stmt
+            .iter()
+            .any(|t| t.typ == TokenType::NumericKey && t.text == "-3"));
+    }
+
+    #[test]
+    fn pretty_value_empty_object_and_array() {
+        assert_eq!(pretty_value(&serde_json::json!({}), false), "{}");
+        assert_eq!(pretty_value(&serde_json::json!([]), false), "[]");
+    }
+
+    #[test]
+    fn pretty_value_colorizes_booleans_and_null() {
+        // The colored forms of booleans/null go through `paint(.., COLOR_BOOL)`.
+        assert!(pretty_value(&serde_json::json!(true), true).contains("\u{1b}[36m"));
+        assert!(pretty_value(&serde_json::json!(false), true).contains("\u{1b}[36m"));
+        assert!(pretty_value(&serde_json::json!(null), true).contains("\u{1b}[36m"));
+        // Non-colored forms stay plain.
+        assert_eq!(pretty_value(&serde_json::json!(true), false), "true");
+        assert_eq!(pretty_value(&serde_json::json!(false), false), "false");
+        assert_eq!(pretty_value(&serde_json::json!(null), false), "null");
+    }
+
+    #[test]
+    fn pretty_value_with_color() {
+        let v = serde_json::json!({"a": 1, "b": "hello"});
+        let out = pretty_value(&v, true);
+        assert!(out.contains('\u{1b}')); // Has ANSI codes
+        assert!(out.contains("a"));
+        assert!(out.contains("hello"));
+    }
+
+    #[test]
+    fn pretty_value_nested_objects_and_arrays() {
+        let v = serde_json::json!({"obj": {"nested": [1, 2, {"deep": true}]}});
+        let out = pretty_value(&v, false);
+        assert!(out.contains("obj"));
+        assert!(out.contains("nested"));
+        assert!(out.contains("deep"));
+        assert!(out.contains("true"));
+    }
+
+    #[test]
+    fn pretty_value_preserves_number_format() {
+        // Use string parsing to keep huge integers and raw lexemes
+        let v: Value =
+            serde_json::from_str(r#"{"e":1e5,"f":0.10,"big":123456789012345678901234567890}"#)
+                .unwrap();
+        let out = pretty_value(&v, false);
+        assert!(out.contains("1e5"));
+        assert!(out.contains("0.10"));
+        assert!(out.contains("123456789012345678901234567890"));
     }
 }
