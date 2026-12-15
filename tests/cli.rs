@@ -850,6 +850,14 @@ fn given_version_flag_then_prints_version() {
     assert!(version.starts_with("gronx"));
 }
 
+// Test -V short for --version
+#[test]
+fn given_short_version_flag_then_prints_version() {
+    let output = run(&["-V"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&output.stdout).starts_with("gronx"));
+}
+
 // Test -e/--exec with empty command fails
 #[test]
 fn given_exec_empty_command_when_gronned_then_fails() {

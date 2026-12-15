@@ -15,11 +15,11 @@ const AFTER_HELP: &str = "\
 Exit Codes:
   0  OK
   1  Failed to open file
-  2  Failed to read input
+  2  Failed to read input, write output, or oversized line
   3  Failed to form statements
-  4  Failed to fetch URL (reserved: gronx has no URL support)
-  5  Failed to parse statements
-  6  Failed to encode JSON
+  4  Reserved (unused: gronx has no URL fetch)
+  5  Failed to parse statements (malformed input or robustness limits)
+  6  Reserved (unused)
   7  Failed to execute --exec command
 
 Examples:
@@ -36,10 +36,15 @@ Examples:
 #[command(
     name = "gronx",
     version,
+    disable_version_flag = true,
     about = "Transform JSON (from a file or stdin) into discrete assignments to make it greppable",
     after_help = AFTER_HELP
 )]
 pub struct Cli {
+    /// Print version
+    #[arg(short = 'V', long = "version", action = clap::ArgAction::Version)]
+    pub version: (),
+
     /// Reverse the operation (turn assignments back into JSON)
     #[arg(short = 'u', long = "ungron")]
     pub ungron: bool,
@@ -200,6 +205,7 @@ mod tests {
 
     fn cli_with(ungron: bool, values: bool, colorize: bool, monochrome: bool) -> Cli {
         Cli {
+            version: (),
             ungron,
             values,
             colorize,
