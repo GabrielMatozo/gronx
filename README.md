@@ -1,6 +1,8 @@
 <p align="center">
-  <img src="assets/grust-logo.svg" width="560" alt="grust — make JSON greppable" />
+  <img src="assets/grust-logo.svg" width="640" alt="grust — make JSON greppable" />
 </p>
+
+<h1 align="center">grust</h1>
 
 <p align="center">
   <a href="https://crates.io/crates/grust"><img src="https://img.shields.io/crates/v/grust?style=flat-square" alt="Crates.io version" /></a>

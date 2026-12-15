@@ -1,27 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="640" height="180" viewBox="0 0 640 180" role="img" aria-label="grust - make JSON greppable">
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="180" viewBox="0 0 640 180" role="img" aria-label="grust — make JSON greppable">
   <defs>
     <linearGradient id="rust" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#c54a2b"/>
       <stop offset="1" stop-color="#8a3a1e"/>
     </linearGradient>
-    <linearGradient id="braces" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#e2764f"/>
-      <stop offset="1" stop-color="#b7410e"/>
+    <linearGradient id="rust-glow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff6b35"/>
+      <stop offset="1" stop-color="#c54a2b"/>
     </linearGradient>
   </defs>
 
-  <!-- Wordmark -->
-  <text x="32" y="104" font-family="'JetBrains Mono','Fira Code',monospace" font-size="72" font-weight="800" fill="url(#rust)">grust</text>
+  <!-- Background subtle accent -->
+  <rect x="0" y="0" width="640" height="180" fill="none"/>
+  
+  <!-- Wordmark "grust" - large, prominent, using embedded font fallback -->
+  <text x="320" y="110" 
+        font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" 
+        font-size="84" 
+        font-weight="800" 
+        fill="url(#rust)" 
+        text-anchor="middle"
+        dominant-baseline="middle"
+        letter-spacing="-0.02em">grust</text>
 
   <!-- Tagline -->
-  <text x="34" y="138" font-family="'JetBrains Mono','Fira Code',monospace" font-size="19" font-weight="400" fill="#555555">make JSON greppable  ·  a gron port in Rust</text>
+  <text x="320" y="152" 
+        font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" 
+        font-size="22" 
+        font-weight="400" 
+        fill="#6b7280" 
+        text-anchor="middle"
+        dominant-baseline="middle">make JSON greppable</text>
 
-  <!-- Terminal prompt -->
-  <text x="400" y="86" font-family="'JetBrains Mono','Fira Code',monospace" font-size="34" font-weight="700" fill="#3b3b3b">$&gt;</text>
-
-  <!-- Flattened sample line: json.arr[0] = "val" -->
-  <text x="470" y="86" font-family="'JetBrains Mono','Fira Code',monospace" font-size="30" font-weight="600" fill="#c54a2b">json.arr</text>
-  <text x="610" y="86" font-family="'JetBrains Mono','Fira Code',monospace" font-size="30" font-weight="600" fill="#3b3b3b">[0]</text>
-  <text x="470" y="120" font-family="'JetBrains Mono','Fira Code',monospace" font-size="30" font-weight="700" fill="#3b3b3b">= {</text>
-  <text x="470" y="154" font-family="'JetBrains Mono','Fira Code',monospace" font-size="30" font-weight="700" fill="#b7410e">}</text>
+  <!-- Decorative element: curly braces forming a subtle arrow/flow -->
+  <g fill="none" stroke="url(#rust)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" opacity="0.35">
+    <!-- Left brace -->
+    <path d="M 180 55 Q 160 55 160 90 Q 160 125 180 125"/>
+    <!-- Right brace -->
+    <path d="M 460 55 Q 480 55 480 90 Q 480 125 460 125"/>
+    <!-- Flow arrow between braces -->
+    <path d="M 220 90 L 420 90" stroke-dasharray="8,4" stroke-width="2" opacity="0.25"/>
+    <polygon points="420,86 430,90 420,94" fill="url(#rust)" opacity="0.4"/>
+  </g>
 </svg>
