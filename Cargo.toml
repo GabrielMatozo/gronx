@@ -2,6 +2,7 @@
 name = "grust"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.78"
 description = "A Rust port of gron: transforms JSON (from a file or stdin) into discrete assignments to make it greppable"
 license = "MIT"
 readme = "README.md"
