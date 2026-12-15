@@ -60,16 +60,6 @@ fn fatal(msg: impl Into<String>) -> UngronError {
 /// if a numeric array index overflows or exceeds [`MAX_ARRAY_INDEX`], or if
 /// any token is malformed.
 pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
-    ungron_tokens_depth(ts, 0)
-}
-
-/// Internal recursion that carries the current nesting depth.
-fn ungron_tokens_depth(ts: &[Token], depth: usize) -> Result<Value, UngronError> {
-    if depth > MAX_UNGRON_DEPTH {
-        return Err(fatal(format!(
-            "maximum ungron depth of {MAX_UNGRON_DEPTH} exceeded"
-        )));
-    }
     if ts.is_empty() {
         return Err(UngronError::Recoverable("empty input"));
     }
@@ -85,48 +75,104 @@ fn ungron_tokens_depth(ts: &[Token], depth: usize) -> Result<Value, UngronError>
         return Err(fatal("statement has no value"));
     }
 
-    let t = &ts[0];
-    match t.typ {
-        // leading punctuation (like `.`): skip the token and continue
-        _ if t.is_punct() => ungron_tokens_depth(&ts[1..], depth),
-        _ if t.is_value() => {
-            let v: Value = serde_json::from_str(&t.text)
-                .map_err(|e| fatal(format!("invalid value `{}` ({e})", t.text)))?;
-            Ok(v)
-        }
-        TokenType::Bare => {
-            let inner = ungron_tokens_depth(&ts[1..], depth + 1)?;
-            let mut map = Map::new();
-            map.insert(t.text.clone(), inner);
-            Ok(Value::Object(map))
-        }
-        TokenType::QuotedKey => {
-            let key: String = serde_json::from_str(&t.text)
-                .map_err(|e| fatal(format!("invalid quoted key `{}` ({e})", t.text)))?;
-            let inner = ungron_tokens_depth(&ts[1..], depth + 1)?;
-            let mut map = Map::new();
-            map.insert(key, inner);
-            Ok(Value::Object(map))
-        }
-        TokenType::NumericKey => {
-            let key: usize = t
-                .text
-                .parse()
-                .map_err(|_| fatal(format!("invalid integer key `{}`", t.text)))?;
-            if key > MAX_ARRAY_INDEX {
-                return Err(fatal(format!(
-                    "array index {key} is too large (maximum is {MAX_ARRAY_INDEX})"
-                )));
+    // Build the nested JSON structure iteratively rather than recursively.
+    //
+    // The old implementation recursed once per token, so a path like
+    // `json[0][0]...[0] = 1;` (100k nested indices = 300k tokens) produced
+    // 300k stack frames and overflowed the ~1 MiB main-thread stack on
+    // Windows before the depth guard could trigger. Here we collect the path
+    // keys in a loop and fold them back into a `Value` at the end, so stack
+    // usage is O(1) and only the clean depth-limit error can ever fire.
+    enum Key {
+        Object(String),
+        /// A numeric array index together with the array length (`index + 1`).
+        Array {
+            index: usize,
+            len: usize,
+        },
+    }
+
+    let mut ts = ts;
+    // Skip leading punctuation (`.`, `[`, `]`) between path keys.
+    while !ts.is_empty() && ts[0].is_punct() {
+        ts = &ts[1..];
+    }
+    if ts.is_empty() {
+        return Err(fatal("invalid statement"));
+    }
+
+    let mut keys: Vec<Key> = Vec::new();
+    loop {
+        let t = &ts[0];
+        match t.typ {
+            TokenType::Bare => {
+                if keys.len() >= MAX_UNGRON_DEPTH {
+                    return Err(fatal(format!(
+                        "maximum ungron depth of {MAX_UNGRON_DEPTH} exceeded"
+                    )));
+                }
+                keys.push(Key::Object(t.text.clone()));
+                ts = &ts[1..];
             }
-            let len = key
-                .checked_add(1)
-                .ok_or_else(|| fatal("array index is too large (overflow)"))?;
-            let inner = ungron_tokens_depth(&ts[1..], depth + 1)?;
-            let mut out = vec![Value::Null; len];
-            out[key] = inner;
-            Ok(Value::Array(out))
+            TokenType::QuotedKey => {
+                if keys.len() >= MAX_UNGRON_DEPTH {
+                    return Err(fatal(format!(
+                        "maximum ungron depth of {MAX_UNGRON_DEPTH} exceeded"
+                    )));
+                }
+                let key: String = serde_json::from_str(&t.text)
+                    .map_err(|e| fatal(format!("invalid quoted key `{}` ({e})", t.text)))?;
+                keys.push(Key::Object(key));
+                ts = &ts[1..];
+            }
+            TokenType::NumericKey => {
+                if keys.len() >= MAX_UNGRON_DEPTH {
+                    return Err(fatal(format!(
+                        "maximum ungron depth of {MAX_UNGRON_DEPTH} exceeded"
+                    )));
+                }
+                let key: usize = t
+                    .text
+                    .parse()
+                    .map_err(|_| fatal(format!("invalid integer key `{}`", t.text)))?;
+                if key > MAX_ARRAY_INDEX {
+                    return Err(fatal(format!(
+                        "array index {key} is too large (maximum is {MAX_ARRAY_INDEX})"
+                    )));
+                }
+                let len = key
+                    .checked_add(1)
+                    .ok_or_else(|| fatal("array index is too large (overflow)"))?;
+                keys.push(Key::Array { index: key, len });
+                ts = &ts[1..];
+            }
+            // path punctuation: just skip it
+            _ if t.is_punct() => {
+                ts = &ts[1..];
+            }
+            _ if t.is_value() => {
+                let v: Value = serde_json::from_str(&t.text)
+                    .map_err(|e| fatal(format!("invalid value `{}` ({e})", t.text)))?;
+                // Fold from the innermost key back to the root.
+                let mut value = v;
+                for k in keys.into_iter().rev() {
+                    value = match k {
+                        Key::Object(key) => {
+                            let mut map = Map::new();
+                            map.insert(key, value);
+                            Value::Object(map)
+                        }
+                        Key::Array { index, len } => {
+                            let mut out = vec![Value::Null; len];
+                            out[index] = value;
+                            Value::Array(out)
+                        }
+                    };
+                }
+                return Ok(value);
+            }
+            other => return Err(fatal(format!("unexpected token `{other:?}`"))),
         }
-        other => Err(fatal(format!("unexpected token `{other:?}`"))),
     }
 }
 
@@ -611,6 +657,34 @@ mod tests {
         assert!(
             matches!(&result, Err(UngronError::Fatal(msg)) if msg.contains("depth")),
             "expected a clean depth error, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn ungron_deep_input_on_small_stack_fails_cleanly_not_overflow() {
+        // Windows child-process main thread has a ~1 MiB stack (Linux ~8 MiB).
+        // A path with 100k nested `[0]` produced 300k recursive frames (one per
+        // `[`, key and `]`) that overflowed that stack BEFORE the depth guard
+        // triggered. Run ungron on a 1 MiB stack thread to reproduce: it must
+        // fail with a clean depth error, not a stack overflow / abort.
+        let handle = std::thread::Builder::new()
+            .name("small-stack".into())
+            .stack_size(1_000_000)
+            .spawn(|| {
+                let mut path = String::from("json");
+                for _ in 0..100_000 {
+                    path.push_str("[0]");
+                }
+                path.push_str(" = 1;");
+                let tokens = statement_from_string(&path);
+                ungron_tokens(&tokens)
+            })
+            .expect("spawn small-stack thread");
+
+        let result = handle.join().expect("small-stack thread should not panic");
+        assert!(
+            matches!(&result, Err(UngronError::Fatal(msg)) if msg.contains("depth")),
+            "expected a clean depth error on a 1 MiB stack, got {result:?}"
         );
     }
 
