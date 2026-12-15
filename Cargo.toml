@@ -6,6 +6,7 @@ rust-version = "1.85"
 description = "A Rust port of gron: transforms JSON (from a file or stdin) into discrete assignments to make it greppable"
 license = "MIT"
 readme = "README.md"
+repository = "https://github.com/GabrielMatozo/grust"
 keywords = ["json", "cli", "gron", "grep"]
 categories = ["command-line-utilities"]
 
