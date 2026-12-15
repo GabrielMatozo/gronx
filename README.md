@@ -6,7 +6,7 @@
   <a href="https://crates.io/crates/grust"><img src="https://img.shields.io/crates/v/grust?style=flat-square" alt="Crates.io version" /></a>
   <a href="https://github.com/GabrielMatozo/grust/actions"><img src="https://img.shields.io/github/actions/workflow/status/GabrielMatozo/grust/ci.yml?style=flat-square&label=CI&logo=github" alt="CI status" /></a>
   <img src="https://img.shields.io/crates/l/grust?style=flat-square&color=blue" alt="License" />
-  <img src="https://img.shields.io/badge/MSRV-1.78%2B-orange?style=flat-square" alt="MSRV" />
+  <img src="https://img.shields.io/badge/MSRV-1.85%2B-orange?style=flat-square" alt="MSRV" />
 </p>
 
 <p align="center">
@@ -144,8 +144,8 @@ they become available:
 
 ### Minimum supported Rust version
 
-`grust` builds on **Rust 1.78+**. The MSRV is pinned by `rust-version` in
-`Cargo.toml` and verified in CI.
+`grust` builds on **Rust 1.85+**. The MSRV is pinned by `rust-version` in
+`Cargo.toml` (current dependencies require 1.85) and verified in CI.
 
 ---
 

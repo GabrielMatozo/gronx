@@ -16,7 +16,7 @@ $ cargo test
 
 Requirements:
 
-- **Rust 1.78+** (stable), pinned by `rust-version` in `Cargo.toml`.
+- **Rust 1.85+** (stable, MSRV), pinned by `rust-version` in `Cargo.toml`.
 - `rustfmt` and `clippy` (installed via `rustup component add rustfmt clippy`).
 
 ## How Changes Land
