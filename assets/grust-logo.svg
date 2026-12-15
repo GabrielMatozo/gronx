@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="180" viewBox="0 0 640 180" role="img" aria-label="grust - make JSON greppable">
+  <defs>
+    <linearGradient id="rust" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#c54a2b"/>
+      <stop offset="1" stop-color="#8a3a1e"/>
+    </linearGradient>
+    <linearGradient id="braces" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e2764f"/>
+      <stop offset="1" stop-color="#b7410e"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Wordmark -->
+  <text x="32" y="104" font-family="'JetBrains Mono','Fira Code',monospace" font-size="72" font-weight="800" fill="url(#rust)">grust</text>
+
+  <!-- Tagline -->
+  <text x="34" y="138" font-family="'JetBrains Mono','Fira Code',monospace" font-size="19" font-weight="400" fill="#555555">make JSON greppable  ·  a gron port in Rust</text>
+
+  <!-- Terminal prompt -->
+  <text x="400" y="86" font-family="'JetBrains Mono','Fira Code',monospace" font-size="34" font-weight="700" fill="#3b3b3b">$&gt;</text>
+
+  <!-- Flattened sample line: json.arr[0] = "val" -->
+  <text x="470" y="86" font-family="'JetBrains Mono','Fira Code',monospace" font-size="30" font-weight="600" fill="#c54a2b">json.arr</text>
+  <text x="610" y="86" font-family="'JetBrains Mono','Fira Code',monospace" font-size="30" font-weight="600" fill="#3b3b3b">[0]</text>
+  <text x="470" y="120" font-family="'JetBrains Mono','Fira Code',monospace" font-size="30" font-weight="700" fill="#3b3b3b">= {</text>
+  <text x="470" y="154" font-family="'JetBrains Mono','Fira Code',monospace" font-size="30" font-weight="700" fill="#b7410e">}</text>
+</svg>

@@ -1,13 +1,5 @@
 <p align="center">
-  <pre align="center">
-    ______ _____  _    _ ______ _____
-   / __ \  |  | | |  | |  __  |  _  |
-  | /  \ |  |  | | |  | |  |  | |_| |
-  | |    |  |  | | |/\| |  |  |     |
-  | \__/\|  |  | \  /\  /  |  |  | | |
-   \____/\___|__/ \/  \/ \__|_/  |_| |_
-  </pre>
-  <!-- Add logo here once generated: <img src="assets/grust-logo.<ext>" width="400" alt="grust" /> -->
+  <img src="assets/grust-logo.svg" width="560" alt="grust — make JSON greppable" />
 </p>
 
 <p align="center">
