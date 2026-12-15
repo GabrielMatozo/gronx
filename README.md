@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/gronx-logo.svg" width="640" alt="gronx — make JSON greppable" />
+  <img src="https://raw.githubusercontent.com/GabrielMatozo/gronx/master/assets/gronx-logo.svg" width="640" alt="gronx — make JSON greppable" />
 </p>
 
 <h1 align="center">gronx</h1>
@@ -19,7 +19,7 @@
   <a href="#quick-start">Quick Start</a> ·
   <a href="#installation">Installation</a> ·
   <a href="#features">Features</a> ·
-  <a href="#compatibility-with-gron">Compatibility</a> ·
+  <a href="#compatibility-with-original-gron">Compatibility</a> ·
   <a href="#robustness-limits">Robustness</a> ·
   <a href="#contributing">Contributing</a>
 </p>
@@ -137,7 +137,7 @@ they become available:
 | Ecosystem | Status |
 | --------- | ------ |
 | Homebrew / Linuxbrew | 🚧 planned |
-| cargo-binstall | ✅ works today: `cargo binstall gronx` |
+| cargo-binstall | 🚧 planned: `cargo binstall gronx` (after first release) |
 | Nix / nixpkgs | 🚧 planned |
 | Arch (AUR) | 🚧 planned |
 | Prebuilt binaries | 🚧 planned (see Releases) |
@@ -206,7 +206,7 @@ $ gronx data.json --exec 'echo LINE:'
 | `-n`  | `--no-sort`   | Preserve JSON document order (faster, no sort)  *(extension)*   |
 | `-e`  | `--exec CMD`  | Run `CMD` for each line, appending the line as arg  *(extension)*|
 | `-h`  | `--help`      | Show help                                                       |
-|       | `--version`   | Print version                                                   |
+| `-V`  | `--version`   | Print version                                                   |
 
 ### Exit codes
 
@@ -214,9 +214,9 @@ $ gronx data.json --exec 'echo LINE:'
 |------|------------------------------|
 | 0    | OK                           |
 | 1    | Failed to open file          |
-| 2    | Failed to read input         |
+| 2    | Failed to read input / write output / oversized line |
 | 3    | Failed to form statements (invalid JSON) |
-| 5    | Robustness limit exceeded (depth / array index) |
+| 5    | Failed to parse statements (malformed/invalid input, robustness limits) |
 | 7    | `--exec` command failed      |
 
 *(Codes 4 and 6 are reserved to match the original gron's numbering; see
