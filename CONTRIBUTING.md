@@ -23,7 +23,7 @@ Requirements:
 
 1. **Discuss** — open an issue (or comment on an existing one) for
    non-trivial features so the direction is agreed before code is written.
-2. **Branch** — work on a short-lived branch, not `main`.
+2. **Branch** — work on a short-lived branch, not `master` (the default branch).
 3. **Test-first** — follow the [TDD/BDD workflow](#tdd--bdd-workflow).
 4. **Open a PR** — reference the issue, keep the diff small and focused, and
    make sure all gates pass (see [Quality Gates](#quality-gates)).
@@ -90,7 +90,8 @@ $ cargo test --doc     # public API doctests
 - Rust 2021 edition.
 - `rustfmt` (stable) — `cargo fmt --check` must pass.
 - `clippy` with `-D warnings` — must pass.
-- Doc comments (`///`) on all public items with doctests that compile and pass.
+- Public APIs are documented with `///` doc comments (especially in `lib.rs`),
+  and public API doctests must compile and pass.
 - Modules separated by concern (flatten / ungron / lexer / CLI).
 - Prefer small, cohesive, verifiable changes over broad rewrites.
 
@@ -99,7 +100,8 @@ $ cargo test --doc     # public API doctests
 - Unit tests in each module covering edge cases (empty, deep nesting, unicode, numbers).
 - Doctests for every public function in `lib.rs`, `flatten.rs`, `ungron.rs`, `exec.rs`, `lexer.rs`, `token.rs`.
 - Integration specs in `tests/cli.rs` for every flag, error code, and happy path.
-- No external test deps; only `std::process::Command`.
+- No extra dev-dependencies; integration tests only use `std` (`std::process::Command`)
+  plus the existing `serde_json` dependency for JSON assertions.
 
 ## Security
 
@@ -109,11 +111,42 @@ $ cargo test --doc     # public API doctests
 
 ## Release
 
-```bash
-cargo build --release
-cargo test --release
-# tag and publish
-```
+Maintainer-only. Follow this order (version tag first, publish second):
+
+1. **Bump version** in `Cargo.toml` following semver, then update `Cargo.lock`
+   (`cargo check` / `cargo build`) and commit.
+2. **Run the quality gates** locally (same as CI and the release workflow's
+   `quality` job):
+   ```bash
+   cargo fmt --check
+   cargo clippy --all-targets -- -D warnings
+   cargo test --all-targets
+   cargo test --doc
+   ```
+3. **Tag and push the tag** — the tag runs the release workflow
+   (`.github/workflows/release.yml`):
+   ```bash
+   git tag vX.Y.Z
+   git push origin vX.Y.Z
+   ```
+   On tag push the workflow:
+   - runs `cargo fmt --check`, `cargo clippy`, and `cargo test` as a gate,
+   - creates the GitHub Release for the tag if it does not exist yet
+     (`gh release create --generate-notes`),
+   - builds and uploads prebuilt archives for `x86_64-unknown-linux-musl`,
+     `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`,
+     `aarch64-apple-darwin`, and `x86_64-pc-windows-msvc`
+     (named `gronx-vX.Y.Z-<target>.tar.gz` / `.zip`).
+   It can also be re-run manually with `workflow_dispatch`, but only on a
+   `v*` tag ref (e.g. `gh workflow run release.yml --ref vX.Y.Z`); the
+   existing release is reused and assets are re-uploaded.
+4. **Publish to crates.io** after the tag/release is green:
+   ```bash
+   cargo publish
+   ```
+5. **Release notes**: keep installation instructions (`cargo install gronx --locked`,
+   `cargo binstall gronx`, prebuilt asset table, crates.io link) in the GitHub
+   Release body.
 
 ---
 

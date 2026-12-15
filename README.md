@@ -6,7 +6,8 @@
 
 <p align="center">
   <a href="https://crates.io/crates/gronx"><img src="https://img.shields.io/crates/v/gronx?style=flat-square" alt="Crates.io version" /></a>
-  <a href="https://github.com/GabrielMatozo/gronx/actions"><img src="https://img.shields.io/github/actions/workflow/status/GabrielMatozo/gronx/ci.yml?style=flat-square&label=CI&logo=github" alt="CI status" /></a>
+  <a href="https://crates.io/crates/gronx"><img src="https://img.shields.io/crates/d/gronx?style=flat-square" alt="Crates.io downloads" /></a>
+  <a href="https://github.com/GabrielMatozo/gronx/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GabrielMatozo/gronx/ci.yml?style=flat-square&label=CI&logo=github" alt="CI status" /></a>
   <img src="https://img.shields.io/crates/l/gronx?style=flat-square&color=blue" alt="License" />
   <img src="https://img.shields.io/badge/MSRV-1.85%2B-orange?style=flat-square" alt="MSRV" />
 </p>
@@ -34,19 +35,21 @@ slice it with `sed`/`awk`, and pipe it into your normal Unix toolbox. Then
 $ echo '{"user":{"name":"Ada","likes":["code","math"]}}' | gronx
 json = {};
 json.user = {};
-json.user.name = "Ada";
 json.user.likes = [];
 json.user.likes[0] = "code";
 json.user.likes[1] = "math";
+json.user.name = "Ada";
 ```
 
 ```
-$ gronx api.json | grep likes | gronx --ungron
+$ echo '{"user":{"name":"Ada","likes":["code","math"]}}' | gronx | grep likes | gronx --ungron
 {
-  "likes": [
-    "code",
-    "math"
-  ]
+  "user": {
+    "likes": [
+      "code",
+      "math"
+    ]
+  }
 }
 ```
 
@@ -99,9 +102,9 @@ Extract raw scalar values only (like `jq -r`):
 
 ```console
 $ echo '{"name":"Tom","likes":["code","cheese"]}' | gronx | gronx --values
-Tom
 code
 cheese
+Tom
 ```
 
 ---
@@ -129,18 +132,19 @@ alias ungron="gronx --ungron"
 ```
 
 <details>
-<summary>Package managers (coming soon)</summary>
+<summary>Package managers and prebuilt binaries</summary>
 
-Packages for the following ecosystems are planned and will be linked here as
-they become available:
+`gronx` v0.1.0 is published on crates.io and ships prebuilt binaries for
+Linux (musl), macOS, and Windows via GitHub Releases.
 
-| Ecosystem | Status |
-| --------- | ------ |
-| Homebrew / Linuxbrew | 🚧 planned |
-| cargo-binstall | 🚧 planned: `cargo binstall gronx` (after first release) |
-| Nix / nixpkgs | 🚧 planned |
-| Arch (AUR) | 🚧 planned |
-| Prebuilt binaries | 🚧 planned (see Releases) |
+| Ecosystem | Install | |
+| --------- | ------- | --- |
+| crates.io | `cargo install gronx --locked` | ✅ works now |
+| cargo-binstall | `cargo binstall gronx` | ✅ works via prebuilt release assets |
+| Prebuilt binaries | [Releases — latest](https://github.com/GabrielMatozo/gronx/releases/latest) | ✅ Linux/macOS/Windows archives |
+| Homebrew / Linuxbrew | — | 🚧 planned |
+| Nix / nixpkgs | — | 🚧 planned |
+| Arch (AUR) | — | 🚧 planned |
 
 </details>
 
