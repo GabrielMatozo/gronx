@@ -1,4 +1,4 @@
-//! Support for the `--exec` flag (grust extension; the original gron does not have this).
+//! Support for the `--exec` flag (gronx extension; the original gron does not have this).
 //!
 //! For each output line, executes a command passing the line as the last
 //! argument. The command line is split into words respecting single and
@@ -17,7 +17,7 @@ use std::process::Command;
 /// # Examples
 ///
 /// ```
-/// use grust::exec::split_words;
+/// use gronx::exec::split_words;
 ///
 /// assert_eq!(split_words("echo a b c"), ["echo", "a", "b", "c"]);
 /// assert_eq!(split_words("prog \"a b\" 'c d'"), ["prog", "a b", "c d"]);

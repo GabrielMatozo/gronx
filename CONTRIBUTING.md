@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for contributing to `grust`! 🎉
+Thank you for contributing to `gronx`! 🎉
 
 Please read this before opening an issue or PR. For higher-level docs, see the
 [README](README.md).
@@ -8,8 +8,8 @@ Please read this before opening an issue or PR. For higher-level docs, see the
 ## Getting Started
 
 ```console
-$ git clone https://github.com/GabrielMatozo/grust
-$ cd grust
+$ git clone https://github.com/GabrielMatozo/gronx
+$ cd gronx
 $ cargo build --release
 $ cargo test
 ```
@@ -51,7 +51,7 @@ Every change follows **Red → Green → Refactor**:
 2. **Green**: Implement the minimal change in `src/` to make the test pass.
    - Keep modules cohesive: `flatten.rs`, `ungron.rs`, `lexer.rs`, `token.rs`, `identifier.rs`, `exec.rs`, `lib.rs`, `cli.rs`.
    - Use `Result` everywhere; no `unwrap`/`expect` in production code.
-   - Exit codes match original gron; use `GrustError` with appropriate code.
+   - Exit codes match original gron; use `GronxError` with appropriate code.
 
 3. **Refactor**: Clean up while keeping all tests green. Run the full suite:
    ```bash
@@ -105,7 +105,7 @@ $ cargo test --doc     # public API doctests
 
 - Never commit secrets, `.env`, keys, or tokens.
 - Never print secrets to stdout/stderr.
-- Use `GrustError` with clear messages; no panic in production paths.
+- Use `GronxError` with clear messages; no panic in production paths.
 
 ## Release
 

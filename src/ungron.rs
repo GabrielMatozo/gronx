@@ -340,7 +340,7 @@ const RESET: &str = "\u{1b}[0m";
 /// # Examples
 ///
 /// ```
-/// use grust::ungron::pretty_value;
+/// use gronx::ungron::pretty_value;
 /// use serde_json::json;
 ///
 /// let v = json!({"a": 1});

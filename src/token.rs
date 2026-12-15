@@ -78,7 +78,7 @@ impl Token {
     /// # Examples
     ///
     /// ```
-    /// use grust::token::{Token, TokenType};
+    /// use gronx::token::{Token, TokenType};
     ///
     /// let t = Token::new("foo", TokenType::Bare);
     /// assert_eq!(t.text, "foo");
@@ -140,7 +140,7 @@ impl Token {
     /// # Examples
     ///
     /// ```
-    /// use grust::token::{Token, TokenType};
+    /// use gronx::token::{Token, TokenType};
     ///
     /// assert_eq!(Token::new("=", TokenType::Equals).format(), " = ");
     /// assert_eq!(Token::new(".", TokenType::Dot).format(), ".");
@@ -212,7 +212,7 @@ pub fn number_to_string(n: &serde_json::Number) -> String {
 /// # Examples
 ///
 /// ```
-/// use grust::token::quote_string;
+/// use gronx::token::quote_string;
 ///
 /// assert_eq!(quote_string("plain"), "\"plain\"");
 /// assert_eq!(quote_string("say \"hi\""), "\"say \\\"hi\\\"\"");

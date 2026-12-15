@@ -1,10 +1,10 @@
-//! grust — a Rust port of [gron](https://github.com/tomnomnom/gron).
+//! gronx — a Rust port of [gron](https://github.com/tomnomnom/gron).
 //!
 //! Transforms JSON (from a file or stdin) into discrete assignments to make it
 //! greppable, and can reconstruct JSON from those assignments (`ungron`).
 //!
 //! ```
-//! use grust::{gron, Config};
+//! use gronx::{gron, Config};
 //!
 //! let cfg = Config { color: false, sort: true, json: false };
 //! let lines = gron(r#"{"name":"Tom","likes":["code"]}"#, &cfg).unwrap();
@@ -38,32 +38,32 @@ pub const EXIT_FORM_STATEMENTS: u32 = 3;
 pub const EXIT_FETCH_URL: u32 = 4;
 pub const EXIT_PARSE_STATEMENTS: u32 = 5;
 pub const EXIT_JSON_ENCODE: u32 = 6;
-/// grust extension (original gron has no `--exec`).
+/// gronx extension (original gron has no `--exec`).
 pub const EXIT_EXEC: u32 = 7;
 
 /// An execution error with the appropriate exit code.
 #[derive(Debug, Clone)]
-pub struct GrustError {
+pub struct GronxError {
     pub code: u32,
     pub message: String,
 }
 
-impl GrustError {
+impl GronxError {
     pub fn new(code: u32, message: impl Into<String>) -> Self {
-        GrustError {
+        GronxError {
             code,
             message: message.into(),
         }
     }
 }
 
-impl std::fmt::Display for GrustError {
+impl std::fmt::Display for GronxError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.message)
     }
 }
 
-impl std::error::Error for GrustError {}
+impl std::error::Error for GronxError {}
 
 /// Options affecting gron/stream output.
 #[derive(Debug, Clone, Copy)]
@@ -114,20 +114,20 @@ fn render_statement(s: &Statement, color: bool) -> String {
 ///
 /// # Errors
 ///
-/// Returns `GrustError` with `EXIT_FORM_STATEMENTS` on invalid JSON.
+/// Returns `GronxError` with `EXIT_FORM_STATEMENTS` on invalid JSON.
 ///
 /// # Examples
 ///
 /// ```
-/// use grust::{gron, Config};
+/// use gronx::{gron, Config};
 ///
 /// let cfg = Config { color: false, sort: true, json: false };
 /// let out = gron("{\"a\":1}", &cfg).unwrap();
 /// assert_eq!(out, ["json = {};", "json.a = 1;"]);
 /// ```
-pub fn gron(input: &str, cfg: &Config) -> Result<Vec<String>, GrustError> {
+pub fn gron(input: &str, cfg: &Config) -> Result<Vec<String>, GronxError> {
     let value = parse_first_value(input).map_err(|e| {
-        GrustError::new(
+        GronxError::new(
             EXIT_FORM_STATEMENTS,
             format!("failed to form statements: {e}"),
         )
@@ -145,7 +145,7 @@ pub fn gron(input: &str, cfg: &Config) -> Result<Vec<String>, GrustError> {
     for s in ss {
         let line = if cfg.json {
             let js = jsonify(&s).map_err(|e| {
-                GrustError::new(
+                GronxError::new(
                     EXIT_FORM_STATEMENTS,
                     format!("failed to form statements: {e}"),
                 )
@@ -173,12 +173,12 @@ fn make_stream_prefix(index: usize) -> Statement {
 ///
 /// # Errors
 ///
-/// Returns `GrustError` with `EXIT_FORM_STATEMENTS` on any invalid line.
+/// Returns `GronxError` with `EXIT_FORM_STATEMENTS` on any invalid line.
 ///
 /// # Examples
 ///
 /// ```
-/// use grust::{gron_stream, Config};
+/// use gronx::{gron_stream, Config};
 ///
 /// let cfg = Config { color: false, sort: true, json: false };
 /// let out = gron_stream("{\"a\":1}\n{\"b\":2}\n", &cfg).unwrap();
@@ -187,7 +187,7 @@ fn make_stream_prefix(index: usize) -> Statement {
 ///     ["json = [];", "json[0] = {};", "json[0].a = 1;", "json[1] = {};", "json[1].b = 2;"]
 /// );
 /// ```
-pub fn gron_stream(input: &str, cfg: &Config) -> Result<Vec<String>, GrustError> {
+pub fn gron_stream(input: &str, cfg: &Config) -> Result<Vec<String>, GronxError> {
     let mut out = Vec::new();
 
     let top = vec![
@@ -198,7 +198,7 @@ pub fn gron_stream(input: &str, cfg: &Config) -> Result<Vec<String>, GrustError>
     ];
     let top_line = if cfg.json {
         let js = jsonify(&top).map_err(|e| {
-            GrustError::new(
+            GronxError::new(
                 EXIT_FORM_STATEMENTS,
                 format!("failed to form statements: {e}"),
             )
@@ -211,13 +211,13 @@ pub fn gron_stream(input: &str, cfg: &Config) -> Result<Vec<String>, GrustError>
 
     for (index, line) in input.lines().enumerate() {
         if line.len() > MAX_LINE_BYTES {
-            return Err(GrustError::new(
+            return Err(GronxError::new(
                 EXIT_FORM_STATEMENTS,
                 "input line exceeds 1 MiB limit",
             ));
         }
         let value = parse_first_value(line).map_err(|e| {
-            GrustError::new(
+            GronxError::new(
                 EXIT_FORM_STATEMENTS,
                 format!("failed to form statements: {e}"),
             )
@@ -233,7 +233,7 @@ pub fn gron_stream(input: &str, cfg: &Config) -> Result<Vec<String>, GrustError>
         for s in ss {
             let rendered = if cfg.json {
                 let js = jsonify(&s).map_err(|e| {
-                    GrustError::new(
+                    GronxError::new(
                         EXIT_FORM_STATEMENTS,
                         format!("failed to form statements: {e}"),
                     )
@@ -253,22 +253,22 @@ pub fn gron_stream(input: &str, cfg: &Config) -> Result<Vec<String>, GrustError>
 ///
 /// # Errors
 ///
-/// Returns `GrustError` with `EXIT_PARSE_STATEMENTS` on empty/malformed lines.
+/// Returns `GronxError` with `EXIT_PARSE_STATEMENTS` on empty/malformed lines.
 ///
 /// # Examples
 ///
 /// ```
-/// use grust::gron_values;
+/// use gronx::gron_values;
 ///
 /// let out = gron_values("json = {};\njson.name = \"Tom\";\njson.likes[0] = \"code\";\n").unwrap();
 /// assert_eq!(out, ["Tom", "code"]);
 /// ```
-pub fn gron_values(input: &str) -> Result<Vec<String>, GrustError> {
+pub fn gron_values(input: &str) -> Result<Vec<String>, GronxError> {
     let mut out = Vec::new();
     for line in input.lines() {
         let mut s = crate::lexer::statement_from_string(line);
         if s.is_empty() {
-            return Err(GrustError::new(
+            return Err(GronxError::new(
                 EXIT_PARSE_STATEMENTS,
                 format!("failed to parse '{line}' as gron statement"),
             ));
@@ -286,7 +286,7 @@ pub fn gron_values(input: &str) -> Result<Vec<String>, GrustError> {
         // after stripping the prefixes the statement must still carry a value;
         // a bare 'json' word would otherwise leave nothing and panic below
         if s.is_empty() {
-            return Err(GrustError::new(
+            return Err(GronxError::new(
                 EXIT_PARSE_STATEMENTS,
                 format!("failed to parse '{line}' as gron statement"),
             ));
@@ -312,28 +312,28 @@ pub fn gron_values(input: &str) -> Result<Vec<String>, GrustError> {
 ///
 /// # Errors
 ///
-/// Returns `GrustError` with `EXIT_PARSE_STATEMENTS` on unparseable lines.
+/// Returns `GronxError` with `EXIT_PARSE_STATEMENTS` on unparseable lines.
 ///
 /// # Examples
 ///
 /// ```
-/// use grust::ungron;
+/// use gronx::ungron;
 ///
 /// let out = ungron("json.a = 1;\njson.b = [];\njson.b[0] = \"x\";\n", false, false).unwrap();
 /// assert_eq!(out, ["{\n  \"a\": 1,\n  \"b\": [\n    \"x\"\n  ]\n}"]);
 /// ```
-pub fn ungron(input: &str, color: bool, json_spec: bool) -> Result<Vec<String>, GrustError> {
+pub fn ungron(input: &str, color: bool, json_spec: bool) -> Result<Vec<String>, GronxError> {
     let mut ss: Vec<Statement> = Vec::new();
     for line in input.lines() {
         if line.len() > MAX_LINE_BYTES {
-            return Err(GrustError::new(
+            return Err(GronxError::new(
                 EXIT_READ_INPUT,
                 "input line exceeds 1 MiB limit",
             ));
         }
         if json_spec {
             let s = crate::ungron::statement_from_json_spec(line).map_err(|e| {
-                GrustError::new(
+                GronxError::new(
                     EXIT_PARSE_STATEMENTS,
                     format!("failed to parse statements: {e}"),
                 )
@@ -345,7 +345,7 @@ pub fn ungron(input: &str, color: bool, json_spec: bool) -> Result<Vec<String>, 
     }
 
     let merged = crate::ungron::to_interface(&ss).map_err(|e| {
-        GrustError::new(
+        GronxError::new(
             EXIT_PARSE_STATEMENTS,
             format!("failed to parse statements: {e}"),
         )

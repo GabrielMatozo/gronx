@@ -1,6 +1,6 @@
-//! CLI definition and entry-point logic for the grust binary.
+//! CLI definition and entry-point logic for the gronx binary.
 //!
-//! Flags and spellings mirror the original gron, plus two grust extensions:
+//! Flags and spellings mirror the original gron, plus two gronx extensions:
 //! `-n` as a short alias for `--no-sort` and `-e`/`--exec <CMD>`.
 
 use clap::Parser;
@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, IsTerminal, Read, Write};
 
 use crate::exec;
-use crate::{gron, gron_stream, gron_values, ungron, Config, GrustError};
+use crate::{gron, gron_stream, gron_values, ungron, Config, GronxError};
 use crate::{EXIT_EXEC, EXIT_OK, EXIT_OPEN_FILE, EXIT_READ_INPUT};
 
 const AFTER_HELP: &str = "\
@@ -17,24 +17,24 @@ Exit Codes:
   1  Failed to open file
   2  Failed to read input
   3  Failed to form statements
-  4  Failed to fetch URL (reserved: grust has no URL support)
+  4  Failed to fetch URL (reserved: gronx has no URL support)
   5  Failed to parse statements
   6  Failed to encode JSON
   7  Failed to execute --exec command
 
 Examples:
-  grust /tmp/apiresponse.json
-  cat /tmp/apiresponse.json | grust
-  grust /tmp/apiresponse.json | grep company | grust --ungron
-  grust --json /tmp/apiresponse.json | grep likes | grust --json --ungron
-  grust /tmp/apiresponse.json --values
-  grust /tmp/apiresponse.json --exec 'notify-send'";
+  gronx /tmp/apiresponse.json
+  cat /tmp/apiresponse.json | gronx
+  gronx /tmp/apiresponse.json | grep company | gronx --ungron
+  gronx --json /tmp/apiresponse.json | grep likes | gronx --json --ungron
+  gronx /tmp/apiresponse.json --values
+  gronx /tmp/apiresponse.json --exec 'notify-send'";
 
 /// Transforms JSON (from a file or stdin) into discrete assignments to make
 /// it greppable.
 #[derive(Parser, Debug)]
 #[command(
-    name = "grust",
+    name = "gronx",
     version,
     about = "Transform JSON (from a file or stdin) into discrete assignments to make it greppable",
     after_help = AFTER_HELP
@@ -97,15 +97,15 @@ impl Cli {
 }
 
 /// Reads the whole input from a file argument or from stdin (`-` or absent).
-fn read_input(path: Option<&str>) -> Result<String, GrustError> {
+fn read_input(path: Option<&str>) -> Result<String, GronxError> {
     match path {
         Some(path) if path != "-" => {
             let mut file = File::open(path).map_err(|e| {
-                GrustError::new(EXIT_OPEN_FILE, format!("failed to open file '{path}': {e}"))
+                GronxError::new(EXIT_OPEN_FILE, format!("failed to open file '{path}': {e}"))
             })?;
             let mut buf = String::new();
             file.read_to_string(&mut buf).map_err(|e| {
-                GrustError::new(
+                GronxError::new(
                     EXIT_READ_INPUT,
                     format!("failed to read input from file '{path}': {e}"),
                 )
@@ -115,7 +115,7 @@ fn read_input(path: Option<&str>) -> Result<String, GrustError> {
         _ => {
             let mut buf = String::new();
             io::stdin().read_to_string(&mut buf).map_err(|e| {
-                GrustError::new(EXIT_READ_INPUT, format!("failed to read input: {e}"))
+                GronxError::new(EXIT_READ_INPUT, format!("failed to read input: {e}"))
             })?;
             Ok(buf)
         }
@@ -156,7 +156,7 @@ fn write_output(lines: &[String], exec_cmd: Option<&str>) -> i32 {
     EXIT_OK as i32
 }
 
-fn report_error(e: &GrustError) -> i32 {
+fn report_error(e: &GronxError) -> i32 {
     eprintln!("{e}");
     e.code as i32
 }

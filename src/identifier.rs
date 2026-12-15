@@ -65,7 +65,7 @@ pub(crate) fn valid_secondary_rune(c: char) -> bool {
 /// # Examples
 ///
 /// ```
-/// use grust::identifier::valid_identifier;
+/// use gronx::identifier::valid_identifier;
 ///
 /// assert!(valid_identifier("justLettersAndNumbers1"));
 /// assert!(!valid_identifier("a key with spaces"));

@@ -1,4 +1,4 @@
-//! BDD-style integration tests for the `grust` binary.
+//! BDD-style integration tests for the `gronx` binary.
 //!
 //! Each test is a scenario named `given_<context>_when_<action>_then_<outcome>`.
 //! The full Given/When/Then narrative lives in `README.md` (section
@@ -12,19 +12,19 @@ use std::process::{Command, Output, Stdio};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-fn grust_command() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_grust"))
+fn gronx_command() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_gronx"))
 }
 
-/// Runs grust with the given args, feeding `input` through stdin.
+/// Runs gronx with the given args, feeding `input` through stdin.
 fn run_with_stdin(args: &[&str], input: &str) -> Output {
-    let mut child = grust_command()
+    let mut child = gronx_command()
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("grust should spawn");
+        .expect("gronx should spawn");
     // If the child exits before reading stdin (e.g. --version), writing may
     // fail with EPIPE; that is fine for the tests, so write errors are ignored.
     let _ = child
@@ -33,18 +33,18 @@ fn run_with_stdin(args: &[&str], input: &str) -> Output {
         .expect("piped stdin")
         .write_all(input.as_bytes());
     drop(child.stdin.take());
-    child.wait_with_output().expect("grust should run")
+    child.wait_with_output().expect("gronx should run")
 }
 
-/// Runs grust with the given args and no stdin (null).
+/// Runs gronx with the given args and no stdin (null).
 fn run(args: &[&str]) -> Output {
-    grust_command()
+    gronx_command()
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
-        .expect("grust should run")
+        .expect("gronx should run")
 }
 
 fn stdout_lines(output: &Output) -> Vec<String> {
@@ -61,7 +61,7 @@ fn stderr_text(output: &Output) -> String {
 fn temp_json_file(contents: &str) -> PathBuf {
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("grust-test-{}-{n}.json", std::process::id()));
+    let path = std::env::temp_dir().join(format!("gronx-test-{}-{n}.json", std::process::id()));
     std::fs::write(&path, contents).expect("temp file should be written");
     path
 }
@@ -138,7 +138,7 @@ fn given_empty_stdin_when_gronned_then_exits_nonzero() {
 
 #[test]
 fn given_missing_file_when_gronned_then_exits_with_code_1() {
-    let missing = std::env::temp_dir().join(format!("grust-missing-{}.json", std::process::id()));
+    let missing = std::env::temp_dir().join(format!("gronx-missing-{}.json", std::process::id()));
 
     let output = run(&[missing.to_str().expect("utf-8 path")]);
 
@@ -250,7 +250,7 @@ fn given_flattened_output_when_ungronned_then_reconstructs_original_json() {
 
 #[test]
 fn given_grep_style_filtered_output_when_ungronned_then_reconstructs_filtered_json() {
-    // simulates: grust file.json | grep likes | grust --ungron
+    // simulates: gronx file.json | grep likes | gronx --ungron
     let gron_output = run_with_stdin(&[], r#"{"name":"Tom","likes":["code","cheese"]}"#);
     let gron_text = String::from_utf8_lossy(&gron_output.stdout);
     let filtered: Vec<&str> = gron_text.lines().filter(|l| l.contains("likes")).collect();
@@ -462,7 +462,7 @@ fn given_version_flag_then_prints_version_and_exits_zero() {
     let output = run(&["--version"]);
 
     assert_eq!(output.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&output.stdout).starts_with("grust"));
+    assert!(String::from_utf8_lossy(&output.stdout).starts_with("gronx"));
 }
 
 // ---------------------------------------------------------------------------
@@ -521,7 +521,7 @@ fn given_huge_array_index_when_ungronned_then_fails_fast() {
 
 #[test]
 fn given_values_on_bare_json_word_when_gronned_then_fails_cleanly() {
-    // `echo 'json' | grust -v` used to panic with index out of bounds.
+    // `echo 'json' | gronx -v` used to panic with index out of bounds.
     let output = run_with_stdin(&["-v"], "json\n");
 
     assert!(!output.status.success());

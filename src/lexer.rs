@@ -24,7 +24,7 @@ const RUNE_ERROR: char = '\u{FFFD}';
 /// # Examples
 ///
 /// ```
-/// use grust::lexer::statement_from_string;
+/// use gronx::lexer::statement_from_string;
 ///
 /// let tokens = statement_from_string("json.city = \"Leeds\";");
 /// let text: Vec<&str> = tokens.iter().map(|t| t.text.as_str()).collect();

@@ -54,8 +54,8 @@ fn add_with_value(path: &Statement, value: Token) -> Statement {
 /// # Examples
 ///
 /// ```
-/// use grust::flatten::{fill, statement_to_string};
-/// use grust::token::{Token, TokenType};
+/// use gronx::flatten::{fill, statement_to_string};
+/// use gronx::token::{Token, TokenType};
 ///
 /// let value: serde_json::Value = serde_json::from_str(r#"{"a": [1]}"#).unwrap();
 /// let prefix = vec![Token::new("json", TokenType::Bare)];

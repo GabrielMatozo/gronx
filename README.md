@@ -1,13 +1,13 @@
 <p align="center">
-  <img src="assets/grust-logo.svg" width="640" alt="grust — make JSON greppable" />
+  <img src="assets/gronx-logo.svg" width="640" alt="gronx — make JSON greppable" />
 </p>
 
-<h1 align="center">grust</h1>
+<h1 align="center">gronx</h1>
 
 <p align="center">
-  <a href="https://crates.io/crates/grust"><img src="https://img.shields.io/crates/v/grust?style=flat-square" alt="Crates.io version" /></a>
-  <a href="https://github.com/GabrielMatozo/grust/actions"><img src="https://img.shields.io/github/actions/workflow/status/GabrielMatozo/grust/ci.yml?style=flat-square&label=CI&logo=github" alt="CI status" /></a>
-  <img src="https://img.shields.io/crates/l/grust?style=flat-square&color=blue" alt="License" />
+  <a href="https://crates.io/crates/gronx"><img src="https://img.shields.io/crates/v/gronx?style=flat-square" alt="Crates.io version" /></a>
+  <a href="https://github.com/GabrielMatozo/gronx/actions"><img src="https://img.shields.io/github/actions/workflow/status/GabrielMatozo/gronx/ci.yml?style=flat-square&label=CI&logo=github" alt="CI status" /></a>
+  <img src="https://img.shields.io/crates/l/gronx?style=flat-square&color=blue" alt="License" />
   <img src="https://img.shields.io/badge/MSRV-1.85%2B-orange?style=flat-square" alt="MSRV" />
 </p>
 
@@ -24,14 +24,14 @@
   <a href="#contributing">Contributing</a>
 </p>
 
-`grust` is a fast, dependency-light Rust port of
+`gronx` is a fast, dependency-light Rust port of
 [`gron`](https://github.com/tomnomnom/gron) (14.5k★). It flattens a JSON
 document into discrete, line-oriented assignments — so you can `grep` it,
 slice it with `sed`/`awk`, and pipe it into your normal Unix toolbox. Then
 `--ungron` reconstructs the original JSON from whatever lines you kept.
 
 ```console
-$ echo '{"user":{"name":"Ada","likes":["code","math"]}}' | grust
+$ echo '{"user":{"name":"Ada","likes":["code","math"]}}' | gronx
 json = {};
 json.user = {};
 json.user.name = "Ada";
@@ -41,7 +41,7 @@ json.user.likes[1] = "math";
 ```
 
 ```
-$ grust api.json | grep likes | grust --ungron
+$ gronx api.json | grep likes | gronx --ungron
 {
   "likes": [
     "code",
@@ -50,7 +50,7 @@ $ grust api.json | grep likes | grust --ungron
 }
 ```
 
-> **Why grust?** Pure-Rust, single static binary, no runtime. Deterministic
+> **Why gronx?** Pure-Rust, single static binary, no runtime. Deterministic
 > output (document order / lexicographic, your choice). Adds `--exec`,
 > `-n`/`--no-sort`, and hard robustness limits so hostile JSON fails cleanly
 > instead of crashing. Same output format as gron, so it drops into your
@@ -60,10 +60,10 @@ $ grust api.json | grep likes | grust --ungron
 
 ## Quick Start
 
-Feed `grust` JSON from a file or stdin; it prints one assignment per line:
+Feed `gronx` JSON from a file or stdin; it prints one assignment per line:
 
 ```console
-$ echo '{"user":{"name":"Ada","tags":["lang","math"]}}' | grust
+$ echo '{"user":{"name":"Ada","tags":["lang","math"]}}' | gronx
 json = {};
 json.user = {};
 json.user.name = "Ada";
@@ -75,7 +75,7 @@ json.user.tags[1] = "math";
 Grep for what you care about and read the absolute path:
 
 ```console
-$ echo '{"user":{"name":"Ada","tags":["lang","math"]}}' | grust | grep tags
+$ echo '{"user":{"name":"Ada","tags":["lang","math"]}}' | gronx | grep tags
 json.user.tags = [];
 json.user.tags[0] = "lang";
 json.user.tags[1] = "math";
@@ -84,7 +84,7 @@ json.user.tags[1] = "math";
 Rebuild JSON from the surviving lines:
 
 ```console
-$ echo '{"user":{"name":"Ada","tags":["lang","math"]}}' | grust | grep tags | grust --ungron
+$ echo '{"user":{"name":"Ada","tags":["lang","math"]}}' | gronx | grep tags | gronx --ungron
 {
   "user": {
     "tags": [
@@ -98,7 +98,7 @@ $ echo '{"user":{"name":"Ada","tags":["lang","math"]}}' | grust | grep tags | gr
 Extract raw scalar values only (like `jq -r`):
 
 ```console
-$ echo '{"name":"Tom","likes":["code","cheese"]}' | grust | grust --values
+$ echo '{"name":"Tom","likes":["code","cheese"]}' | gronx | gronx --values
 Tom
 code
 cheese
@@ -111,21 +111,21 @@ cheese
 ### From source (recommended)
 
 ```console
-$ cargo install grust --locked
+$ cargo install gronx --locked
 ```
 
 Or build from a checkout:
 
 ```console
-$ git clone https://github.com/GabrielMatozo/grust
-$ cd grust
+$ git clone https://github.com/GabrielMatozo/gronx
+$ cd gronx
 $ cargo install --path . --locked
 ```
 
-The binary is named `grust`. For convenience, alias the reverse direction:
+The binary is named `gronx`. For convenience, alias the reverse direction:
 
 ```bash
-alias ungron="grust --ungron"
+alias ungron="gronx --ungron"
 ```
 
 <details>
@@ -137,7 +137,7 @@ they become available:
 | Ecosystem | Status |
 | --------- | ------ |
 | Homebrew / Linuxbrew | 🚧 planned |
-| cargo-binstall | ✅ works today: `cargo binstall grust` |
+| cargo-binstall | ✅ works today: `cargo binstall gronx` |
 | Nix / nixpkgs | 🚧 planned |
 | Arch (AUR) | 🚧 planned |
 | Prebuilt binaries | 🚧 planned (see Releases) |
@@ -146,7 +146,7 @@ they become available:
 
 ### Minimum supported Rust version
 
-`grust` builds on **Rust 1.85+**. The MSRV is pinned by `rust-version` in
+`gronx` builds on **Rust 1.85+**. The MSRV is pinned by `rust-version` in
 `Cargo.toml` (current dependencies require 1.85) and verified in CI.
 
 ---
@@ -168,7 +168,7 @@ they become available:
 - 🚀 **Deterministic** — lexicographic sort by default, or preserve document
   order with `-n`/`--no-sort`.
 - 🎬 **`--exec CMD`** — run a command for each output line, appending the line
-  as an argument (`-e`). *(grust extension)*
+  as an argument (`-e`). *(gronx extension)*
 - 🛡 **Robust by design** — depth/index limits return clean errors instead of
   stack-overflowing or exhausting memory. See [Robustness Limits](#robustness-limits).
 - 🌍 **Unicode-safe** — emoji, accented keys, and arbitrary-precision integers
@@ -180,17 +180,17 @@ they become available:
 
 ```console
 # From a file
-$ grust data.json
+$ gronx data.json
 
 # From stdin (explicit or implicit)
-$ cat data.json | grust
-$ grust - < data.json
+$ cat data.json | gronx
+$ gronx - < data.json
 
 # Preserve document order
-$ grust --no-sort data.json
+$ gronx --no-sort data.json
 
 # Run a command per line
-$ grust data.json --exec 'echo LINE:'
+$ gronx data.json --exec 'echo LINE:'
 ```
 
 ### Flags
@@ -225,7 +225,7 @@ the compatibility table.)*
 
 ## Compatibility with original gron
 
-| Feature / Flag            | gron (Go) | grust (Rust) | Notes |
+| Feature / Flag            | gron (Go) | gronx (Rust) | Notes |
 |---------------------------|:---------:|:------------:|-------|
 | Flatten JSON → assignments | ✅ | ✅ | Same format: `json.key = "val";`, `json.arr[0] = …` |
 | `--ungron` / `-u`         | ✅ | ✅ | Round-trip works; array gaps padded with `null` |
@@ -234,12 +234,12 @@ the compatibility table.)*
 | `--json` / `-j`           | ✅ | ✅ | `[[path], value]` stream; `--json --ungron` reconstructs |
 | `--colorize` / `-c`       | ✅ | ✅ | ANSI palette matching the original |
 | `--monochrome` / `-m`     | ✅ | ✅ | Also honors `NO_COLOR` |
-| `--no-sort`               | ✅ | ✅ | gron: random map order; grust: document order (deterministic) |
-| `-n` short for `--no-sort`| ❌ | ✅ | **grust extension** |
-| `--exec` / `-e`           | ❌ | ✅ | **grust extension** |
+| `--no-sort`               | ✅ | ✅ | gron: random map order; gronx: document order (deterministic) |
+| `-n` short for `--no-sort`| ❌ | ✅ | **gronx extension** |
+| `--exec` / `-e`           | ❌ | ✅ | **gronx extension** |
 | Flatten JSON parse depth  | ✅ (~10000) | ⚠️ (128) | serde_json caps nesting at 128; deeper → clean error, no crash |
-| Ungron nesting depth      | ⚠️ (crashes ~900) | ✅ (512, clean) | grust errors cleanly past 512 |
-| URL / HTTP input          | ✅ | ❌ | Use `curl … | grust` |
+| Ungron nesting depth      | ⚠️ (crashes ~900) | ✅ (512, clean) | gronx errors cleanly past 512 |
+| URL / HTTP input          | ✅ | ❌ | Use `curl … | gronx` |
 | `--insecure` / `-k`       | ✅ | ❌ | N/A (no URL support) |
 | `--proxy` / `--noproxy`   | ✅ | ❌ | N/A |
 
@@ -267,7 +267,7 @@ clean error, never a crash.
 
 ## Configuration
 
-`grust` is intentionally zero-config — no config files, no environment
+`gronx` is intentionally zero-config — no config files, no environment
 files to load. Behavior is controlled entirely by flags:
 
 - **Color**: on a TTY by default; disable with `-m` or `NO_COLOR=1`.
@@ -277,9 +277,9 @@ files to load. Behavior is controlled entirely by flags:
 For persistent aliases, add them to your shell rc:
 
 ```bash
-alias ungron='grust --ungron'
-alias gj='grust --json'
-alias gn='grust --no-sort'
+alias ungron='gronx --ungron'
+alias gj='gronx --json'
+alias gn='gronx --no-sort'
 ```
 
 ---
