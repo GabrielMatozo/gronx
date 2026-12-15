@@ -214,11 +214,12 @@ $ gronx data.json --exec 'echo LINE:'
 |------|------------------------------|
 | 0    | OK                           |
 | 1    | Failed to open file          |
+| 2    | Failed to read input         |
 | 3    | Failed to form statements (invalid JSON) |
 | 5    | Robustness limit exceeded (depth / array index) |
 | 7    | `--exec` command failed      |
 
-*(Codes 2, 4 and 6 are reserved to match the original gron's numbering; see
+*(Codes 4 and 6 are reserved to match the original gron's numbering; see
 the compatibility table.)*
 
 ---
