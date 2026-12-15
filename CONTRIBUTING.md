@@ -8,7 +8,7 @@ Please read this before opening an issue or PR. For higher-level docs, see the
 ## Getting Started
 
 ```console
-$ git clone https://github.com/yourname/grust
+$ git clone https://github.com/GabrielMatozo/grust
 $ cd grust
 $ cargo build --release
 $ cargo test

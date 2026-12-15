@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://crates.io/crates/grust"><img src="https://img.shields.io/crates/v/grust?style=flat-square" alt="Crates.io version" /></a>
-  <a href="https://github.com/yourname/grust/actions"><img src="https://img.shields.io/github/actions/workflow/status/yourname/grust/ci.yml?style=flat-square&label=CI&logo=github" alt="CI status" /></a>
+  <a href="https://github.com/GabrielMatozo/grust/actions"><img src="https://img.shields.io/github/actions/workflow/status/GabrielMatozo/grust/ci.yml?style=flat-square&label=CI&logo=github" alt="CI status" /></a>
   <img src="https://img.shields.io/crates/l/grust?style=flat-square&color=blue" alt="License" />
   <img src="https://img.shields.io/badge/MSRV-1.75%2B-orange?style=flat-square" alt="MSRV" />
 </p>
@@ -115,7 +115,7 @@ $ cargo install grust --locked
 Or build from a checkout:
 
 ```console
-$ git clone https://github.com/yourname/grust
+$ git clone https://github.com/GabrielMatozo/grust
 $ cd grust
 $ cargo install --path . --locked
 ```
