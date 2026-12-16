@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
 ### Added
 - `#![forbid(unsafe_code)]` crate-wide safety guarantee in `gronx`.
 - Streaming reader APIs (`gron_stream_reader`, `gron_values_reader`, `ungron_reader`)
