@@ -51,6 +51,11 @@ fn add_with_value(path: &Statement, value: Token) -> Statement {
 /// objects and arrays (empty or not) are represented by `{}`/`[]` while their
 /// children are emitted as separate statements.
 ///
+/// # Errors
+///
+/// Returns an error if an array index exceeds `MAX_ARRAY_INDEX` (1,000,000),
+/// preventing generation of statements that cannot be ungronned.
+///
 /// # Examples
 ///
 /// ```
@@ -60,7 +65,7 @@ fn add_with_value(path: &Statement, value: Token) -> Statement {
 /// let value: serde_json::Value = serde_json::from_str(r#"{"a": [1]}"#).unwrap();
 /// let prefix = vec![Token::new("json", TokenType::Bare)];
 /// let mut statements = Vec::new();
-/// fill(&mut statements, &prefix, &value);
+/// fill(&mut statements, &prefix, &value).unwrap();
 ///
 /// let lines: Vec<String> = statements.iter().map(statement_to_string).collect();
 /// assert_eq!(
@@ -68,7 +73,7 @@ fn add_with_value(path: &Statement, value: Token) -> Statement {
 ///     ["json = {};", "json.a = [];", "json.a[0] = 1;"]
 /// );
 /// ```
-pub fn fill(ss: &mut Vec<Statement>, prefix: &Statement, v: &Value) {
+pub fn fill(ss: &mut Vec<Statement>, prefix: &Statement, v: &Value) -> Result<(), String> {
     ss.push(add_with_value(
         prefix,
         crate::token::value_token_from_value(v),
@@ -78,21 +83,28 @@ pub fn fill(ss: &mut Vec<Statement>, prefix: &Statement, v: &Value) {
             for (k, sub) in map {
                 if valid_identifier(k) {
                     let path = with_bare(prefix, k);
-                    fill(ss, &path, sub);
+                    fill(ss, &path, sub)?;
                 } else {
                     let path = with_quoted_key(prefix, k);
-                    fill(ss, &path, sub);
+                    fill(ss, &path, sub)?;
                 }
             }
         }
         Value::Array(arr) => {
             for (i, sub) in arr.iter().enumerate() {
+                if i >= crate::ungron::MAX_ARRAY_INDEX {
+                    return Err(format!(
+                        "array index {i} exceeds maximum of {}",
+                        crate::ungron::MAX_ARRAY_INDEX
+                    ));
+                }
                 let path = with_numeric_key(prefix, i);
-                fill(ss, &path, sub);
+                fill(ss, &path, sub)?;
             }
         }
         _ => {}
     }
+    Ok(())
 }
 
 /// Natural comparison of two statements, identical to the original's `Less`:
@@ -200,7 +212,7 @@ mod tests {
         let v: Value = serde_json::from_str(input).unwrap();
         let prefix = vec![Token::new("json", TokenType::Bare)];
         let mut ss = Vec::new();
-        fill(&mut ss, &prefix, &v);
+        fill(&mut ss, &prefix, &v).unwrap();
         ss.sort_by(|a, b| {
             if less(a, b) {
                 std::cmp::Ordering::Less
@@ -324,6 +336,26 @@ mod tests {
     }
 
     #[test]
+    fn flatten_rejects_array_exceeding_max_index() {
+        // Array with > MAX_ARRAY_INDEX elements should fail with a clean error
+        // rather than silently overflow or produce ungronnable output.
+        let mut big = String::from("[");
+        for i in 0..=crate::ungron::MAX_ARRAY_INDEX {
+            if i > 0 {
+                big.push(',');
+            }
+            big.push_str(&format!("\"item{}\"", i));
+        }
+        big.push(']');
+        let v: Value = serde_json::from_str(&big).unwrap();
+        let prefix = vec![Token::new("json", TokenType::Bare)];
+        let mut ss = Vec::new();
+        let result = fill(&mut ss, &prefix, &v);
+        // Should error out before producing >1M statements
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn flatten_handles_deep_nesting() {
         let mut deep = String::new();
         for i in 0..50 {
@@ -372,7 +404,7 @@ mod tests {
         let v: Value = serde_json::from_str(r#"{"z":1,"a":2,"m":{"y":1,"b":2}}"#).unwrap();
         let prefix = vec![Token::new("json", TokenType::Bare)];
         let mut ss = Vec::new();
-        fill(&mut ss, &prefix, &v);
+        fill(&mut ss, &prefix, &v).unwrap();
         let lines: Vec<String> = ss.iter().map(statement_to_string).collect();
         assert_eq!(
             lines,
@@ -392,7 +424,7 @@ mod tests {
         let v: Value = serde_json::from_str(r#"{"User-Agent":"x","likes":["a"]}"#).unwrap();
         let prefix = vec![Token::new("json", TokenType::Bare)];
         let mut ss = Vec::new();
-        fill(&mut ss, &prefix, &v);
+        fill(&mut ss, &prefix, &v).unwrap();
         ss.sort_by(|a, b| {
             if less(a, b) {
                 std::cmp::Ordering::Less
@@ -420,7 +452,7 @@ mod tests {
         let v: Value = Value::Bool(true);
         let prefix = vec![Token::new("json", TokenType::Bare)];
         let mut ss = Vec::new();
-        fill(&mut ss, &prefix, &v);
+        fill(&mut ss, &prefix, &v).unwrap();
         let rendered: Vec<String> = ss
             .iter()
             .map(|s| statement_to_string(&jsonify(s).unwrap()))

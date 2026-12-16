@@ -25,7 +25,7 @@ pub mod ungron;
 pub use flatten::Statement;
 pub use token::{Token, TokenType};
 
-use crate::flatten::{fill, jsonify, less, statement_to_color_string, statement_to_string};
+use crate::flatten::{fill, jsonify, statement_to_color_string, statement_to_string};
 
 /// Maximum line length in stream/ungron mode (1 MiB, same as the original).
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
@@ -90,16 +90,60 @@ fn parse_first_value(input: &str) -> Result<serde_json::Value, serde_json::Error
     }
 }
 
+use std::cmp::Ordering;
+use std::collections::HashMap;
+
 fn sort_statements(ss: &mut [Statement]) {
-    ss.sort_by(|a, b| {
-        if less(a, b) {
-            std::cmp::Ordering::Less
-        } else if less(b, a) {
-            std::cmp::Ordering::Greater
-        } else {
-            std::cmp::Ordering::Equal
+    // Pre-compute numeric key values to avoid repeated parsing during sort.
+    // This avoids O(N log N) repeated parses of the same token text.
+    let mut numeric_cache: HashMap<String, i64> = HashMap::new();
+    for s in ss.iter() {
+        for t in s.iter() {
+            if t.typ == TokenType::NumericKey {
+                numeric_cache
+                    .entry(t.text.clone())
+                    .or_insert_with(|| t.text.parse().unwrap_or(0));
+            }
         }
-    });
+    }
+
+    ss.sort_by(|a, b| less_cached(a, b, &numeric_cache));
+}
+
+fn less_cached(a: &Statement, b: &Statement, numeric_cache: &HashMap<String, i64>) -> Ordering {
+    for (i, ta) in a.iter().enumerate() {
+        if b.len() < i + 1 {
+            return Ordering::Greater;
+        }
+        if *ta == b[i] {
+            continue;
+        }
+        let tb = &b[i];
+        if ta.typ == TokenType::Equals {
+            return Ordering::Less;
+        }
+        if tb.typ == TokenType::Equals {
+            return Ordering::Greater;
+        }
+        // Two numeric keys: integer comparison using cache
+        if ta.typ == TokenType::NumericKey && tb.typ == TokenType::NumericKey {
+            let ia = numeric_cache.get(&ta.text).copied().unwrap_or(0);
+            let ib = numeric_cache.get(&tb.text).copied().unwrap_or(0);
+            return ia.cmp(&ib);
+        }
+        // If neither token is a number, just do a string comparison
+        if ta.typ != TokenType::Number || tb.typ != TokenType::Number {
+            return ta.text.cmp(&tb.text);
+        }
+        // Two numbers: total-order floating point comparison
+        let na: f64 = ta.text.parse().unwrap_or(0.0);
+        let nb: f64 = tb.text.parse().unwrap_or(0.0);
+        match na.total_cmp(&nb) {
+            Ordering::Equal => {}
+            ord => return ord,
+        }
+    }
+    a.len().cmp(&b.len())
 }
 
 fn render_statement(s: &Statement, color: bool) -> String {
@@ -135,7 +179,12 @@ pub fn gron(input: &str, cfg: &Config) -> Result<Vec<String>, GronxError> {
 
     let prefix = vec![Token::new("json", TokenType::Bare)];
     let mut ss: Vec<Statement> = Vec::new();
-    fill(&mut ss, &prefix, &value);
+    fill(&mut ss, &prefix, &value).map_err(|e| {
+        GronxError::new(
+            EXIT_FORM_STATEMENTS,
+            format!("failed to form statements: {e}"),
+        )
+    })?;
 
     if cfg.sort {
         sort_statements(&mut ss);
@@ -223,10 +272,26 @@ pub fn gron_stream(input: &str, cfg: &Config) -> Result<Vec<String>, GronxError>
             )
         })?;
 
+        if index >= crate::ungron::MAX_ARRAY_INDEX {
+            return Err(GronxError::new(
+                EXIT_FORM_STATEMENTS,
+                format!(
+                    "stream index {} exceeds maximum of {}",
+                    index,
+                    crate::ungron::MAX_ARRAY_INDEX
+                ),
+            ));
+        }
+
         let prefix = make_stream_prefix(index);
 
         let mut ss: Vec<Statement> = Vec::new();
-        fill(&mut ss, &prefix, &value);
+        fill(&mut ss, &prefix, &value).map_err(|e| {
+            GronxError::new(
+                EXIT_FORM_STATEMENTS,
+                format!("failed to form statements: {e}"),
+            )
+        })?;
         if cfg.sort {
             sort_statements(&mut ss);
         }
@@ -323,7 +388,7 @@ pub fn gron_values(input: &str) -> Result<Vec<String>, GronxError> {
 /// assert_eq!(out, ["{\n  \"a\": 1,\n  \"b\": [\n    \"x\"\n  ]\n}"]);
 /// ```
 pub fn ungron(input: &str, color: bool, json_spec: bool) -> Result<Vec<String>, GronxError> {
-    let mut ss: Vec<Statement> = Vec::new();
+    let mut builder = crate::ungron::UngronBuilder::new();
     for line in input.lines() {
         if line.len() > MAX_LINE_BYTES {
             return Err(GronxError::new(
@@ -331,20 +396,25 @@ pub fn ungron(input: &str, color: bool, json_spec: bool) -> Result<Vec<String>, 
                 "input line exceeds 1 MiB limit",
             ));
         }
-        if json_spec {
-            let s = crate::ungron::statement_from_json_spec(line).map_err(|e| {
+        let s = if json_spec {
+            crate::ungron::statement_from_json_spec(line).map_err(|e| {
                 GronxError::new(
                     EXIT_PARSE_STATEMENTS,
                     format!("failed to parse statements: {e}"),
                 )
-            })?;
-            ss.push(s);
+            })?
         } else {
-            ss.push(crate::lexer::statement_from_string(line));
-        }
+            crate::lexer::statement_from_string(line)
+        };
+        builder.push(&s).map_err(|e| {
+            GronxError::new(
+                EXIT_PARSE_STATEMENTS,
+                format!("failed to parse statements: {e}"),
+            )
+        })?;
     }
 
-    let merged = crate::ungron::to_interface(&ss).map_err(|e| {
+    let merged = builder.finish().map_err(|e| {
         GronxError::new(
             EXIT_PARSE_STATEMENTS,
             format!("failed to parse statements: {e}"),
@@ -738,5 +808,31 @@ mod tests {
                 "json[2] = {};"
             ]
         );
+    }
+
+    #[test]
+    fn less_cached_is_strictly_antisymmetric_for_prefixes_and_sorts_cleanly() {
+        let short = crate::lexer::statement_from_string("json.a = 1;");
+        let long = crate::lexer::statement_from_string("json.a.b = 2;");
+        let short_key = crate::lexer::statement_from_string("json.a = {};");
+        let empty = HashMap::new();
+
+        assert_eq!(less_cached(&short_key, &long, &empty), Ordering::Less);
+        assert_eq!(less_cached(&long, &short_key, &empty), Ordering::Greater);
+        assert_eq!(less_cached(&short, &short, &empty), Ordering::Equal);
+
+        // Two identical prefixes of different length (synthetic statements)
+        let prefix = vec![Token::new("json", TokenType::Bare)];
+        let longer = vec![
+            Token::new("json", TokenType::Bare),
+            Token::new(".", TokenType::Dot),
+            Token::new("a", TokenType::Bare),
+        ];
+        assert_eq!(less_cached(&prefix, &longer, &empty), Ordering::Less);
+        assert_eq!(less_cached(&longer, &prefix, &empty), Ordering::Greater);
+
+        let mut list = vec![long.clone(), short_key.clone()];
+        sort_statements(&mut list);
+        assert_eq!(list, vec![short_key, long]);
     }
 }

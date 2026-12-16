@@ -229,6 +229,34 @@ fn given_stream_input_with_invalid_line_when_gronned_then_fails_nonzero() {
     assert!(stderr_text(&output).contains("failed to form statements"));
 }
 
+#[test]
+fn given_array_exceeding_max_index_when_gronned_then_fails_cleanly() {
+    // Array with > MAX_ARRAY_INDEX elements should fail with a clean error
+    let mut big = String::from("[");
+    for i in 0..=1_000_000 {
+        if i > 0 {
+            big.push(',');
+        }
+        big.push_str(&format!("\"item{}\"", i));
+    }
+    big.push(']');
+    let output = run_with_stdin(&["--no-sort"], &big);
+    assert!(!output.status.success());
+    assert!(stderr_text(&output).contains("exceeds maximum"));
+}
+
+#[test]
+fn given_stream_exceeding_max_index_when_gronned_then_fails_cleanly() {
+    // Stream with > MAX_ARRAY_INDEX lines should fail with a clean error
+    let mut input = String::new();
+    for i in 0..=1_000_000 {
+        input.push_str(&format!("{}\n", i));
+    }
+    let output = run_with_stdin(&["-s"], &input);
+    assert!(!output.status.success());
+    assert!(stderr_text(&output).contains("exceeds maximum"));
+}
+
 // ---------------------------------------------------------------------------
 // Scenario: --ungron reconstructs JSON
 // ---------------------------------------------------------------------------

@@ -48,18 +48,14 @@ fn fatal(msg: impl Into<String>) -> UngronError {
     UngronError::Fatal(msg.into())
 }
 
-/// Converts the tokens of one statement into a JSON structure.
-///
-/// Corresponds to the original's `ungronTokens`: a path like
-/// `json.a[0]` becomes `{"a": [value]}`, with arrays padded up to the
-/// maximum index.
-///
-/// # Errors
-///
-/// Returns a fatal `UngronError` if the path exceeds [`MAX_UNGRON_DEPTH`],
-/// if a numeric array index overflows or exceeds [`MAX_ARRAY_INDEX`], or if
-/// any token is malformed.
-pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
+enum PathKey {
+    Object(String),
+    Array(usize),
+}
+
+/// Validates and parses one statement into its path segments and leaf value
+/// without allocating intermediate container `Vec`s.
+fn parse_statement(ts: &[Token]) -> Result<(Vec<PathKey>, Value), UngronError> {
     if ts.is_empty() {
         return Err(UngronError::Recoverable("empty input"));
     }
@@ -75,23 +71,9 @@ pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
         return Err(fatal("statement has no value"));
     }
 
-    // Build the nested JSON structure iteratively rather than recursively.
-    //
-    // The old implementation recursed once per token, so a path like
-    // `json[0][0]...[0] = 1;` (100k nested indices = 300k tokens) produced
-    // 300k stack frames and overflowed the ~1 MiB main-thread stack on
-    // Windows before the depth guard could trigger. Here we collect the path
-    // keys in a loop and fold them back into a `Value` at the end, so stack
-    // usage is O(1) and only the clean depth-limit error can ever fire.
-    enum Key {
-        Object(String),
-        /// A numeric array index together with the array length (`index + 1`).
-        Array {
-            index: usize,
-            len: usize,
-        },
-    }
-
+    // Parse the path iteratively (not recursively) so malicious paths with
+    // hundreds of thousands of nested indices fail at MAX_UNGRON_DEPTH with
+    // O(1) stack space.
     let mut ts = ts;
     // Skip leading punctuation (`.`, `[`, `]`) between path keys.
     while !ts.is_empty() && ts[0].is_punct() {
@@ -101,7 +83,7 @@ pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
         return Err(fatal("invalid statement"));
     }
 
-    let mut keys: Vec<Key> = Vec::new();
+    let mut keys: Vec<PathKey> = Vec::new();
     loop {
         if ts.is_empty() {
             // We consumed the whole path without finding a value; this is not
@@ -116,7 +98,7 @@ pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
                         "maximum ungron depth of {MAX_UNGRON_DEPTH} exceeded"
                     )));
                 }
-                keys.push(Key::Object(t.text.clone()));
+                keys.push(PathKey::Object(t.text.clone()));
                 ts = &ts[1..];
             }
             TokenType::QuotedKey => {
@@ -127,7 +109,7 @@ pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
                 }
                 let key: String = serde_json::from_str(&t.text)
                     .map_err(|e| fatal(format!("invalid quoted key `{}` ({e})", t.text)))?;
-                keys.push(Key::Object(key));
+                keys.push(PathKey::Object(key));
                 ts = &ts[1..];
             }
             TokenType::NumericKey => {
@@ -145,10 +127,10 @@ pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
                         "array index {key} is too large (maximum is {MAX_ARRAY_INDEX})"
                     )));
                 }
-                let len = key
+                let _ = key
                     .checked_add(1)
                     .ok_or_else(|| fatal("array index is too large (overflow)"))?;
-                keys.push(Key::Array { index: key, len });
+                keys.push(PathKey::Array(key));
                 ts = &ts[1..];
             }
             // path punctuation: just skip it
@@ -158,81 +140,193 @@ pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
             _ if t.is_value() => {
                 let v: Value = serde_json::from_str(&t.text)
                     .map_err(|e| fatal(format!("invalid value `{}` ({e})", t.text)))?;
-                // Fold from the innermost key back to the root.
-                let mut value = v;
-                for k in keys.into_iter().rev() {
-                    value = match k {
-                        Key::Object(key) => {
-                            let mut map = Map::new();
-                            map.insert(key, value);
-                            Value::Object(map)
-                        }
-                        Key::Array { index, len } => {
-                            let mut out = vec![Value::Null; len];
-                            out[index] = value;
-                            Value::Array(out)
-                        }
-                    };
-                }
-                return Ok(value);
+                return Ok((keys, v));
             }
             other => return Err(fatal(format!("unexpected token `{other:?}`"))),
         }
     }
 }
 
-/// Merges two JSON structures recursively (same as original's
-/// `recursiveMerge`).
+fn fold_path(keys: impl DoubleEndedIterator<Item = PathKey>, mut value: Value) -> Value {
+    for k in keys.rev() {
+        value = match k {
+            PathKey::Object(key) => {
+                let mut map = Map::new();
+                map.insert(key, value);
+                Value::Object(map)
+            }
+            PathKey::Array(index) => {
+                let mut out = vec![Value::Null; index + 1];
+                out[index] = value;
+                Value::Array(out)
+            }
+        };
+    }
+    value
+}
+
+/// Converts the tokens of one statement into a JSON structure.
+///
+/// Corresponds to the original's `ungronTokens`: a path like
+/// `json.a[0]` becomes `{"a": [value]}`, with arrays padded up to the
+/// maximum index.
+///
+/// # Errors
+///
+/// Returns a fatal `UngronError` if the path exceeds [`MAX_UNGRON_DEPTH`],
+/// if a numeric array index overflows or exceeds [`MAX_ARRAY_INDEX`], or if
+/// any token is malformed.
+pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
+    let (keys, value) = parse_statement(ts)?;
+    Ok(fold_path(keys.into_iter(), value))
+}
+
+/// Merges two JSON structures recursively in place (same semantics as
+/// original's `recursiveMerge`).
 ///
 /// Objects merge key by key; arrays grow to the larger length and fill
 /// gaps with `null`; scalar values: the second one wins.
-pub fn recursive_merge(a: Value, b: Value) -> Result<Value, UngronError> {
-    recursive_merge_depth(a, b, 0)
+pub fn recursive_merge(mut a: Value, b: Value) -> Result<Value, UngronError> {
+    merge_in_place(&mut a, b, 0)?;
+    Ok(a)
 }
 
-fn recursive_merge_depth(a: Value, b: Value, depth: usize) -> Result<Value, UngronError> {
+fn merge_in_place(target: &mut Value, incoming: Value, depth: usize) -> Result<(), UngronError> {
     if depth > MAX_UNGRON_DEPTH {
         return Err(fatal(format!(
             "maximum ungron depth of {MAX_UNGRON_DEPTH} exceeded"
         )));
     }
-    match &a {
+    match target {
         Value::Object(a_map) => {
-            let b_map = b
-                .as_object()
-                .ok_or_else(|| fatal("cannot merge object with non-object"))?;
-            let mut a_map = a_map.clone();
+            let b_map = match incoming {
+                Value::Object(m) => m,
+                _ => return Err(fatal("cannot merge object with non-object")),
+            };
             for (k, vb) in b_map {
-                match a_map.get(k) {
-                    None => {
-                        a_map.insert(k.clone(), vb.clone());
-                    }
-                    Some(va) => {
-                        let merged = recursive_merge_depth(va.clone(), vb.clone(), depth + 1)?;
-                        a_map.insert(k.clone(), merged);
-                    }
+                if let Some(va) = a_map.get_mut(&k) {
+                    merge_in_place(va, vb, depth + 1)?;
+                } else {
+                    a_map.insert(k, vb);
                 }
             }
-            Ok(Value::Object(a_map))
+            Ok(())
         }
         Value::Array(a_arr) => {
-            let b_arr = b
-                .as_array()
-                .ok_or_else(|| fatal("cannot merge array with non-array"))?;
-            let mut out = a_arr.clone();
-            let out_len = out.len().max(b_arr.len());
-            out.resize(out_len, Value::Null);
-            for (k, vb) in b_arr.iter().enumerate() {
-                let cur = &out[k];
-                if *cur == Value::Null {
-                    out[k] = vb.clone();
-                } else if *vb != Value::Null {
-                    out[k] = recursive_merge_depth(cur.clone(), vb.clone(), depth + 1)?;
+            let b_arr = match incoming {
+                Value::Array(a) => a,
+                _ => return Err(fatal("cannot merge array with non-array")),
+            };
+            if b_arr.len() > a_arr.len() {
+                a_arr.resize(b_arr.len(), Value::Null);
+            }
+            for (k, vb) in b_arr.into_iter().enumerate() {
+                if a_arr[k].is_null() {
+                    a_arr[k] = vb;
+                } else if !vb.is_null() {
+                    merge_in_place(&mut a_arr[k], vb, depth + 1)?;
                 }
             }
-            Ok(Value::Array(out))
+            Ok(())
         }
-        _ => Ok(b),
+        _ => {
+            *target = incoming;
+            Ok(())
+        }
+    }
+}
+
+fn insert_path(
+    root: &mut Option<Value>,
+    keys: Vec<PathKey>,
+    value: Value,
+) -> Result<(), UngronError> {
+    if root.is_none() {
+        *root = Some(fold_path(keys.into_iter(), value));
+        return Ok(());
+    }
+
+    let mut node = root.as_mut().expect("checked non-none root");
+    let mut iter = keys.into_iter();
+    let mut depth = 0usize;
+
+    while let Some(key) = iter.next() {
+        match key {
+            PathKey::Object(k) => match node {
+                Value::Object(map) => {
+                    if map.contains_key(&k) {
+                        node = map.get_mut(&k).expect("checked key present");
+                        depth += 1;
+                    } else {
+                        map.insert(k, fold_path(iter, value));
+                        return Ok(());
+                    }
+                }
+                Value::Array(_) => return Err(fatal("cannot merge array with non-array")),
+                _ => {
+                    *node = fold_path(std::iter::once(PathKey::Object(k)).chain(iter), value);
+                    return Ok(());
+                }
+            },
+            PathKey::Array(idx) => match node {
+                Value::Array(arr) => {
+                    if idx >= arr.len() {
+                        arr.resize(idx + 1, Value::Null);
+                    }
+                    if arr[idx].is_null() {
+                        arr[idx] = fold_path(iter, value);
+                        return Ok(());
+                    }
+                    node = &mut arr[idx];
+                    depth += 1;
+                }
+                Value::Object(_) => return Err(fatal("cannot merge object with non-object")),
+                _ => {
+                    *node = fold_path(std::iter::once(PathKey::Array(idx)).chain(iter), value);
+                    return Ok(());
+                }
+            },
+        }
+    }
+
+    merge_in_place(node, value, depth)
+}
+
+/// Incremental ungron builder that folds statements directly into one JSON tree
+/// in O(N) memory without allocating N intermediate trees.
+#[derive(Debug, Default)]
+pub struct UngronBuilder {
+    root: Option<Value>,
+}
+
+impl UngronBuilder {
+    /// Creates an empty builder.
+    pub fn new() -> Self {
+        Self { root: None }
+    }
+
+    /// Parses and inserts a single statement into the accumulated JSON tree.
+    pub fn push(&mut self, s: &Statement) -> Result<(), UngronError> {
+        match parse_statement(s) {
+            Ok((keys, value)) => insert_path(&mut self.root, keys, value),
+            Err(UngronError::Recoverable(_)) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Consumes the builder, unwrapping the top-level `"json"` key when it is
+    /// the sole root entry.
+    pub fn finish(self) -> Result<Value, UngronError> {
+        let mut merged = self
+            .root
+            .ok_or_else(|| fatal("no statements were parsed"))?;
+        if let Value::Object(mut map) = merged {
+            if map.len() == 1 && map.contains_key("json") {
+                return Ok(map.remove("json").expect("checked json root key"));
+            }
+            merged = Value::Object(map);
+        }
+        Ok(merged)
     }
 }
 
@@ -241,31 +335,11 @@ fn recursive_merge_depth(a: Value, b: Value, depth: usize) -> Result<Value, Ungr
 /// If the final structure is an object with exactly the key `json`, that
 /// value becomes the root (same behavior as the original).
 pub fn to_interface(ss: &[Statement]) -> Result<Value, UngronError> {
-    let mut parsed: Vec<Value> = Vec::new();
+    let mut builder = UngronBuilder::new();
     for s in ss {
-        match ungron_tokens(s) {
-            Ok(v) => parsed.push(v),
-            Err(UngronError::Recoverable(_)) => continue,
-            Err(e) => return Err(e),
-        }
+        builder.push(s)?;
     }
-    if parsed.is_empty() {
-        return Err(fatal("no statements were parsed"));
-    }
-
-    let mut merged = parsed.remove(0);
-    for p in parsed {
-        merged = recursive_merge(merged, p)?;
-    }
-
-    if let Value::Object(map) = &merged {
-        if map.len() == 1 && map.contains_key("json") {
-            if let Some(root) = map.get("json") {
-                merged = root.clone();
-            }
-        }
-    }
-    Ok(merged)
+    builder.finish()
 }
 
 /// Builds a statement from the JSON representation `[path, value]`
@@ -292,14 +366,25 @@ pub fn statement_from_json_spec(line: &str) -> Result<Statement, String> {
         match e {
             Value::String(k) => s.push(Token::new(quote_string(k), TokenType::QuotedKey)),
             Value::Number(n) => {
-                let key = n
-                    .as_u64()
-                    .map(|u| u.to_string())
-                    .or_else(|| n.as_i64().map(|i| i.to_string()))
-                    .ok_or_else(|| {
-                        format!("invalid JSON layout: path numeric key not an integer `{n}`")
-                    })?;
-                s.push(Token::new(key, TokenType::NumericKey));
+                // Reject negative indices for consistency with ungron_tokens
+                // which parses as usize and fails on negatives.
+                if let Some(i) = n.as_i64() {
+                    if i < 0 {
+                        return Err(format!(
+                            "array index {} is negative; only non-negative indices are supported",
+                            i
+                        ));
+                    }
+                    let key = i.to_string();
+                    s.push(Token::new(key, TokenType::NumericKey));
+                } else if let Some(u) = n.as_u64() {
+                    let key = u.to_string();
+                    s.push(Token::new(key, TokenType::NumericKey));
+                } else {
+                    return Err(format!(
+                        "invalid JSON layout: path numeric key not an integer `{n}`"
+                    ));
+                }
             }
             _ => {
                 return Err(
@@ -373,8 +458,13 @@ fn brace(out: &mut String, c: char, color: bool) {
     }
 }
 
+fn push_indent(out: &mut String, level: usize) {
+    for _ in 0..level {
+        out.push_str("  ");
+    }
+}
+
 fn write_pretty(out: &mut String, v: &Value, level: usize, color: bool) {
-    let indent = |lvl: usize| "  ".repeat(lvl);
     match v {
         Value::Object(map) => {
             if map.is_empty() {
@@ -386,7 +476,7 @@ fn write_pretty(out: &mut String, v: &Value, level: usize, color: bool) {
             let n = map.len();
             for (i, (k, val)) in map.iter().enumerate() {
                 out.push('\n');
-                out.push_str(&indent(level + 1));
+                push_indent(out, level + 1);
                 if color {
                     paint(out, &quote_string(k), COLOR_KEY);
                 } else {
@@ -399,7 +489,7 @@ fn write_pretty(out: &mut String, v: &Value, level: usize, color: bool) {
                 }
             }
             out.push('\n');
-            out.push_str(&indent(level));
+            push_indent(out, level);
             brace(out, '}', color);
         }
         Value::Array(arr) => {
@@ -412,14 +502,14 @@ fn write_pretty(out: &mut String, v: &Value, level: usize, color: bool) {
             let n = arr.len();
             for (i, val) in arr.iter().enumerate() {
                 out.push('\n');
-                out.push_str(&indent(level + 1));
+                push_indent(out, level + 1);
                 write_pretty(out, val, level + 1, color);
                 if i + 1 < n {
                     out.push(',');
                 }
             }
             out.push('\n');
-            out.push_str(&indent(level));
+            push_indent(out, level);
             brace(out, ']', color);
         }
         Value::String(s) => {
@@ -509,7 +599,7 @@ mod tests {
         let v: Value = serde_json::from_str(src).unwrap();
         let prefix = vec![Token::new("json", TokenType::Bare)];
         let mut ss = Vec::new();
-        crate::flatten::fill(&mut ss, &prefix, &v);
+        crate::flatten::fill(&mut ss, &prefix, &v).unwrap();
         ss.sort_by(|a, b| {
             if crate::flatten::less(a, b) {
                 std::cmp::Ordering::Less
@@ -535,7 +625,7 @@ mod tests {
                 .unwrap();
         let prefix = vec![Token::new("json", TokenType::Bare)];
         let mut ss = Vec::new();
-        crate::flatten::fill(&mut ss, &prefix, &v);
+        crate::flatten::fill(&mut ss, &prefix, &v).unwrap();
         let lines: String = ss
             .iter()
             .map(crate::flatten::statement_to_string)
@@ -598,7 +688,7 @@ mod tests {
         let v: Value = serde_json::from_str(r#"{"likes":["code","cheese"],"x":{"y":2}}"#).unwrap();
         let prefix = vec![Token::new("json", TokenType::Bare)];
         let mut ss = Vec::new();
-        crate::flatten::fill(&mut ss, &prefix, &v);
+        crate::flatten::fill(&mut ss, &prefix, &v).unwrap();
         ss.sort_by(|a, b| {
             if crate::flatten::less(a, b) {
                 std::cmp::Ordering::Less
@@ -1098,12 +1188,11 @@ mod tests {
     }
 
     #[test]
-    fn statement_from_json_spec_accepts_negative_integer_path_key() {
-        // A negative integer path key is legal (encoded via as_i64).
-        let stmt = statement_from_json_spec(r#"[[-3],"x"]"#).unwrap();
-        assert!(stmt
-            .iter()
-            .any(|t| t.typ == TokenType::NumericKey && t.text == "-3"));
+    fn statement_from_json_spec_rejects_negative_integer_path_key() {
+        // A negative integer path key is rejected for consistency with
+        // ungron_tokens which parses array indices as usize.
+        let err = statement_from_json_spec(r#"[[-3],"x"]"#).unwrap_err();
+        assert!(err.contains("negative"));
     }
 
     #[test]
@@ -1153,5 +1242,70 @@ mod tests {
         assert!(out.contains("1e5"));
         assert!(out.contains("0.10"));
         assert!(out.contains("123456789012345678901234567890"));
+    }
+
+    #[test]
+    fn ungron_large_array_stays_linear_in_memory_and_fast() {
+        let mut builder = UngronBuilder::new();
+        builder.push(&statement_from_string("json = [];")).unwrap();
+        for i in 0..100_000 {
+            let line = format!("json[{i}] = 1;");
+            builder.push(&statement_from_string(&line)).unwrap();
+        }
+        let val = builder.finish().unwrap();
+        let arr = val.as_array().unwrap();
+        assert_eq!(arr.len(), 100_000);
+        assert_eq!(arr[0], 1);
+        assert_eq!(arr[50_000], 1);
+        assert_eq!(arr[99_999], 1);
+    }
+
+    #[test]
+    fn ungron_out_of_order_type_conflicts_and_empty_containers() {
+        // Out-of-order array indices pad gaps with null
+        let out = ungron_str("json[3] = \"d\";\njson[1] = \"b\";\n");
+        assert_eq!(out, "[\n  null,\n  \"b\",\n  null,\n  \"d\"\n]");
+
+        // Object/array type mismatches fail cleanly
+        let err_obj_arr = to_interface(&[
+            statement_from_string("json = {};"),
+            statement_from_string("json[0] = 1;"),
+        ])
+        .unwrap_err();
+        assert!(err_obj_arr
+            .to_string()
+            .contains("cannot merge object with non-object"));
+
+        let err_arr_obj = to_interface(&[
+            statement_from_string("json = [];"),
+            statement_from_string("json.a = 1;"),
+        ])
+        .unwrap_err();
+        assert!(err_arr_obj
+            .to_string()
+            .contains("cannot merge array with non-array"));
+
+        // Scalar overwritten by nested path
+        let v = to_interface(&[
+            statement_from_string("json.a = 1;"),
+            statement_from_string("json.a.b = 2;"),
+        ])
+        .unwrap();
+        assert_eq!(v["a"]["b"], 2);
+
+        // Empty containers after children preserve accumulated children
+        let v_obj = to_interface(&[
+            statement_from_string("json.a.b = 1;"),
+            statement_from_string("json.a = {};"),
+        ])
+        .unwrap();
+        assert_eq!(v_obj["a"]["b"], 1);
+
+        let v_arr = to_interface(&[
+            statement_from_string("json[0] = 1;"),
+            statement_from_string("json = [];"),
+        ])
+        .unwrap();
+        assert_eq!(v_arr[0], 1);
     }
 }

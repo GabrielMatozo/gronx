@@ -103,7 +103,7 @@ impl Cli {
 
 /// Reads the whole input from a file argument or from stdin (`-` or absent).
 fn read_input(path: Option<&str>) -> Result<String, GronxError> {
-    match path {
+    let mut buf = match path {
         Some(path) if path != "-" => {
             let mut file = File::open(path).map_err(|e| {
                 GronxError::new(EXIT_OPEN_FILE, format!("failed to open file '{path}': {e}"))
@@ -115,16 +115,23 @@ fn read_input(path: Option<&str>) -> Result<String, GronxError> {
                     format!("failed to read input from file '{path}': {e}"),
                 )
             })?;
-            Ok(buf)
+            buf
         }
         _ => {
             let mut buf = String::new();
             io::stdin().read_to_string(&mut buf).map_err(|e| {
                 GronxError::new(EXIT_READ_INPUT, format!("failed to read input: {e}"))
             })?;
-            Ok(buf)
+            buf
         }
+    };
+
+    // Strip UTF-8 BOM if present at the start of the input
+    if buf.starts_with('\u{feff}') {
+        buf = buf.trim_start_matches('\u{feff}').to_string();
     }
+
+    Ok(buf)
 }
 
 /// Writes each line to stdout, or runs the `--exec` command per line.
