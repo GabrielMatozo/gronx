@@ -14,6 +14,11 @@
 //! );
 //! ```
 
+#![forbid(unsafe_code)]
+
+use std::cmp::Ordering;
+use std::io::{self, BufRead, Read};
+
 pub mod cli;
 pub mod exec;
 pub mod flatten;
@@ -42,7 +47,7 @@ pub const EXIT_JSON_ENCODE: u32 = 6;
 pub const EXIT_EXEC: u32 = 7;
 
 /// An execution error with the appropriate exit code.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GronxError {
     pub code: u32,
     pub message: String,
@@ -66,7 +71,7 @@ impl std::fmt::Display for GronxError {
 impl std::error::Error for GronxError {}
 
 /// Options affecting gron/stream output.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Config {
     /// Whether to apply ANSI color to output.
     pub color: bool,
@@ -75,6 +80,16 @@ pub struct Config {
     pub sort: bool,
     /// Whether to emit the JSON-stream representation (`--json`).
     pub json: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            color: false,
+            sort: true,
+            json: false,
+        }
+    }
 }
 
 /// Parses only the first JSON value from the input (ignores trailing
@@ -90,27 +105,26 @@ fn parse_first_value(input: &str) -> Result<serde_json::Value, serde_json::Error
     }
 }
 
-use std::cmp::Ordering;
-use std::collections::HashMap;
-
-fn sort_statements(ss: &mut [Statement]) {
-    // Pre-compute numeric key values to avoid repeated parsing during sort.
-    // This avoids O(N log N) repeated parses of the same token text.
-    let mut numeric_cache: HashMap<String, i64> = HashMap::new();
-    for s in ss.iter() {
-        for t in s.iter() {
-            if t.typ == TokenType::NumericKey {
-                numeric_cache
-                    .entry(t.text.clone())
-                    .or_insert_with(|| t.text.parse().unwrap_or(0));
-            }
-        }
+fn cmp_numeric_key(a: &str, b: &str) -> Ordering {
+    let is_ascii_digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    if is_ascii_digits(a) && is_ascii_digits(b) {
+        let a_trim = a.trim_start_matches('0');
+        let b_trim = b.trim_start_matches('0');
+        return a_trim
+            .len()
+            .cmp(&b_trim.len())
+            .then_with(|| a_trim.cmp(b_trim));
     }
-
-    ss.sort_by(|a, b| less_cached(a, b, &numeric_cache));
+    let ia: i64 = a.parse().unwrap_or(0);
+    let ib: i64 = b.parse().unwrap_or(0);
+    ia.cmp(&ib)
 }
 
-fn less_cached(a: &Statement, b: &Statement, numeric_cache: &HashMap<String, i64>) -> Ordering {
+fn sort_statements(ss: &mut [Statement]) {
+    ss.sort_by(cmp_statements);
+}
+
+fn cmp_statements(a: &Statement, b: &Statement) -> Ordering {
     for (i, ta) in a.iter().enumerate() {
         if b.len() < i + 1 {
             return Ordering::Greater;
@@ -125,11 +139,9 @@ fn less_cached(a: &Statement, b: &Statement, numeric_cache: &HashMap<String, i64
         if tb.typ == TokenType::Equals {
             return Ordering::Greater;
         }
-        // Two numeric keys: integer comparison using cache
+        // Two numeric keys: allocation-free integer comparison
         if ta.typ == TokenType::NumericKey && tb.typ == TokenType::NumericKey {
-            let ia = numeric_cache.get(&ta.text).copied().unwrap_or(0);
-            let ib = numeric_cache.get(&tb.text).copied().unwrap_or(0);
-            return ia.cmp(&ib);
+            return cmp_numeric_key(&ta.text, &tb.text);
         }
         // If neither token is a number, just do a string comparison
         if ta.typ != TokenType::Number || tb.typ != TokenType::Number {
@@ -217,28 +229,67 @@ fn make_stream_prefix(index: usize) -> Statement {
     ]
 }
 
-/// The `stream` action: treats each input line as a separate JSON object,
-/// prefixing each with `json[i]` (and emitting `json = [];` at the top).
-///
-/// # Errors
-///
-/// Returns `GronxError` with `EXIT_FORM_STATEMENTS` on any invalid line.
+fn read_line_limited<R: BufRead>(
+    reader: &mut R,
+    raw: &mut Vec<u8>,
+    oversize_code: u32,
+    is_first: bool,
+) -> Result<Option<String>, GronxError> {
+    raw.clear();
+    let max_read = (MAX_LINE_BYTES + 2) as u64;
+    let bytes_read = reader
+        .by_ref()
+        .take(max_read)
+        .read_until(b'\n', raw)
+        .map_err(|e| GronxError::new(EXIT_READ_INPUT, format!("failed to read input: {e}")))?;
+    if bytes_read == 0 {
+        return Ok(None);
+    }
+    if raw.ends_with(b"\n") {
+        raw.pop();
+        if raw.ends_with(b"\r") {
+            raw.pop();
+        }
+    }
+    if is_first && raw.starts_with(b"\xEF\xBB\xBF") {
+        raw.drain(..3);
+    }
+    if raw.len() > MAX_LINE_BYTES {
+        return Err(GronxError::new(
+            oversize_code,
+            "input line exceeds 1 MiB limit",
+        ));
+    }
+    String::from_utf8(raw.clone())
+        .map(Some)
+        .map_err(|e| GronxError::new(EXIT_READ_INPUT, format!("input is not valid UTF-8: {e}")))
+}
+
+/// Streams NDJSON/line-delimited JSON from `reader`, calling `emit` as each
+/// statement is formatted (without waiting for EOF or buffering all output).
 ///
 /// # Examples
 ///
 /// ```
-/// use gronx::{gron_stream, Config};
+/// use std::io::Cursor;
+/// use gronx::{gron_stream_reader, Config};
 ///
-/// let cfg = Config { color: false, sort: true, json: false };
-/// let out = gron_stream("{\"a\":1}\n{\"b\":2}\n", &cfg).unwrap();
-/// assert_eq!(
-///     out,
-///     ["json = [];", "json[0] = {};", "json[0].a = 1;", "json[1] = {};", "json[1].b = 2;"]
-/// );
+/// let cfg = Config::default();
+/// let mut lines = Vec::new();
+/// gron_stream_reader(Cursor::new("{\"a\":1}\n"), &cfg, |line| {
+///     lines.push(line);
+///     Ok(())
+/// }).unwrap();
+/// assert_eq!(lines, ["json = [];", "json[0] = {};", "json[0].a = 1;"]);
 /// ```
-pub fn gron_stream(input: &str, cfg: &Config) -> Result<Vec<String>, GronxError> {
-    let mut out = Vec::new();
-
+pub fn gron_stream_reader<R: BufRead, F>(
+    mut reader: R,
+    cfg: &Config,
+    mut emit: F,
+) -> Result<(), GronxError>
+where
+    F: FnMut(String) -> Result<(), GronxError>,
+{
     let top = vec![
         Token::new("json", TokenType::Bare),
         Token::new("=", TokenType::Equals),
@@ -256,16 +307,14 @@ pub fn gron_stream(input: &str, cfg: &Config) -> Result<Vec<String>, GronxError>
     } else {
         render_statement(&top, cfg.color)
     };
-    out.push(top_line);
+    emit(top_line)?;
 
-    for (index, line) in input.lines().enumerate() {
-        if line.len() > MAX_LINE_BYTES {
-            return Err(GronxError::new(
-                EXIT_FORM_STATEMENTS,
-                "input line exceeds 1 MiB limit",
-            ));
-        }
-        let value = parse_first_value(line).map_err(|e| {
+    let mut raw = Vec::new();
+    let mut index = 0usize;
+    while let Some(line) =
+        read_line_limited(&mut reader, &mut raw, EXIT_FORM_STATEMENTS, index == 0)?
+    {
+        let value = parse_first_value(&line).map_err(|e| {
             GronxError::new(
                 EXIT_FORM_STATEMENTS,
                 format!("failed to form statements: {e}"),
@@ -307,32 +356,76 @@ pub fn gron_stream(input: &str, cfg: &Config) -> Result<Vec<String>, GronxError>
             } else {
                 render_statement(&s, cfg.color)
             };
-            out.push(rendered);
+            emit(rendered)?;
         }
+        index += 1;
     }
-    Ok(out)
+    Ok(())
 }
 
-/// The `values` action: prints just the scalar values from gron statements
-/// (no quotes, like `jq -r`).
+/// The `stream` action: treats each input line as a separate JSON object,
+/// prefixing each with `json[i]` (and emitting `json = [];` at the top).
 ///
 /// # Errors
 ///
-/// Returns `GronxError` with `EXIT_PARSE_STATEMENTS` on empty/malformed lines.
+/// Returns `GronxError` with `EXIT_FORM_STATEMENTS` on any invalid line.
 ///
 /// # Examples
 ///
 /// ```
-/// use gronx::gron_values;
+/// use gronx::{gron_stream, Config};
 ///
-/// let out = gron_values("json = {};\njson.name = \"Tom\";\njson.likes[0] = \"code\";\n").unwrap();
-/// assert_eq!(out, ["Tom", "code"]);
+/// let cfg = Config { color: false, sort: true, json: false };
+/// let out = gron_stream("{\"a\":1}\n{\"b\":2}\n", &cfg).unwrap();
+/// assert_eq!(
+///     out,
+///     ["json = [];", "json[0] = {};", "json[0].a = 1;", "json[1] = {};", "json[1].b = 2;"]
+/// );
 /// ```
-pub fn gron_values(input: &str) -> Result<Vec<String>, GronxError> {
+pub fn gron_stream(input: &str, cfg: &Config) -> Result<Vec<String>, GronxError> {
     let mut out = Vec::new();
-    for line in input.lines() {
-        let mut s = crate::lexer::statement_from_string(line);
+    gron_stream_reader(io::Cursor::new(input.as_bytes()), cfg, |line| {
+        out.push(line);
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// Streams gron assignments from `reader`, emitting raw scalar values line by
+/// line (like `jq -r`) without buffering the entire output.
+///
+/// # Examples
+///
+/// ```
+/// use std::io::Cursor;
+/// use gronx::gron_values_reader;
+///
+/// let mut values = Vec::new();
+/// gron_values_reader(Cursor::new("json.name = \"Ada\";\n"), |v| {
+///     values.push(v);
+///     Ok(())
+/// }).unwrap();
+/// assert_eq!(values, ["Ada"]);
+/// ```
+pub fn gron_values_reader<R: BufRead, F>(mut reader: R, mut emit: F) -> Result<(), GronxError>
+where
+    F: FnMut(String) -> Result<(), GronxError>,
+{
+    let mut raw = Vec::new();
+    let mut is_first = true;
+    while let Some(line) = read_line_limited(&mut reader, &mut raw, EXIT_READ_INPUT, is_first)? {
+        is_first = false;
+        let mut s = crate::lexer::statement_from_string(&line);
         if s.is_empty() {
+            return Err(GronxError::new(
+                EXIT_PARSE_STATEMENTS,
+                format!("failed to parse '{line}' as gron statement"),
+            ));
+        }
+        // Reject malformed values after `=` (e.g. broken literals or unclosed strings)
+        if s.iter().any(|t| t.typ == TokenType::Equals)
+            && s.last().is_some_and(|t| t.typ == TokenType::Error)
+        {
             return Err(GronxError::new(
                 EXIT_PARSE_STATEMENTS,
                 format!("failed to parse '{line}' as gron statement"),
@@ -359,18 +452,96 @@ pub fn gron_values(input: &str) -> Result<Vec<String>, GronxError> {
         for t in &s {
             match t.typ {
                 TokenType::Str => {
-                    if let Ok(text) = serde_json::from_str::<String>(&t.text) {
-                        out.push(text);
-                    }
+                    let text = serde_json::from_str::<String>(&t.text).map_err(|e| {
+                        GronxError::new(
+                            EXIT_PARSE_STATEMENTS,
+                            format!("failed to parse string value in '{line}': {e}"),
+                        )
+                    })?;
+                    emit(text)?;
                 }
                 TokenType::Number | TokenType::True | TokenType::False | TokenType::Null => {
-                    out.push(t.text.clone());
+                    emit(t.text.clone())?;
                 }
                 _ => {}
             }
         }
     }
+    Ok(())
+}
+
+/// The `values` action: prints just the scalar values from gron statements
+/// (no quotes, like `jq -r`).
+///
+/// # Errors
+///
+/// Returns `GronxError` with `EXIT_PARSE_STATEMENTS` on empty/malformed lines.
+///
+/// # Examples
+///
+/// ```
+/// use gronx::gron_values;
+///
+/// let out = gron_values("json = {};\njson.name = \"Tom\";\njson.likes[0] = \"code\";\n").unwrap();
+/// assert_eq!(out, ["Tom", "code"]);
+/// ```
+pub fn gron_values(input: &str) -> Result<Vec<String>, GronxError> {
+    let mut out = Vec::new();
+    gron_values_reader(io::Cursor::new(input.as_bytes()), |v| {
+        out.push(v);
+        Ok(())
+    })?;
     Ok(out)
+}
+
+/// Reconstructs pretty-printed JSON incrementally from statements read via
+/// `reader` without buffering the whole input text in memory.
+///
+/// # Examples
+///
+/// ```
+/// use std::io::Cursor;
+/// use gronx::ungron_reader;
+///
+/// let json = ungron_reader(Cursor::new("json.a = 1;\n"), false, false).unwrap();
+/// assert_eq!(json, "{\n  \"a\": 1\n}");
+/// ```
+pub fn ungron_reader<R: BufRead>(
+    mut reader: R,
+    color: bool,
+    json_spec: bool,
+) -> Result<String, GronxError> {
+    let mut builder = crate::ungron::UngronBuilder::new();
+    let mut raw = Vec::new();
+    let mut is_first = true;
+    while let Some(line) = read_line_limited(&mut reader, &mut raw, EXIT_READ_INPUT, is_first)? {
+        is_first = false;
+        let s = if json_spec {
+            crate::ungron::statement_from_json_spec(&line).map_err(|e| {
+                GronxError::new(
+                    EXIT_PARSE_STATEMENTS,
+                    format!("failed to parse statements: {e}"),
+                )
+            })?
+        } else {
+            crate::lexer::statement_from_string(&line)
+        };
+        builder.push(&s).map_err(|e| {
+            GronxError::new(
+                EXIT_PARSE_STATEMENTS,
+                format!("failed to parse statements: {e}"),
+            )
+        })?;
+    }
+
+    let merged = builder.finish().map_err(|e| {
+        GronxError::new(
+            EXIT_PARSE_STATEMENTS,
+            format!("failed to parse statements: {e}"),
+        )
+    })?;
+
+    Ok(crate::ungron::pretty_value(&merged, color))
 }
 
 /// The `ungron` action: reconstructs JSON from gron statements.
@@ -388,40 +559,7 @@ pub fn gron_values(input: &str) -> Result<Vec<String>, GronxError> {
 /// assert_eq!(out, ["{\n  \"a\": 1,\n  \"b\": [\n    \"x\"\n  ]\n}"]);
 /// ```
 pub fn ungron(input: &str, color: bool, json_spec: bool) -> Result<Vec<String>, GronxError> {
-    let mut builder = crate::ungron::UngronBuilder::new();
-    for line in input.lines() {
-        if line.len() > MAX_LINE_BYTES {
-            return Err(GronxError::new(
-                EXIT_READ_INPUT,
-                "input line exceeds 1 MiB limit",
-            ));
-        }
-        let s = if json_spec {
-            crate::ungron::statement_from_json_spec(line).map_err(|e| {
-                GronxError::new(
-                    EXIT_PARSE_STATEMENTS,
-                    format!("failed to parse statements: {e}"),
-                )
-            })?
-        } else {
-            crate::lexer::statement_from_string(line)
-        };
-        builder.push(&s).map_err(|e| {
-            GronxError::new(
-                EXIT_PARSE_STATEMENTS,
-                format!("failed to parse statements: {e}"),
-            )
-        })?;
-    }
-
-    let merged = builder.finish().map_err(|e| {
-        GronxError::new(
-            EXIT_PARSE_STATEMENTS,
-            format!("failed to parse statements: {e}"),
-        )
-    })?;
-
-    let text = crate::ungron::pretty_value(&merged, color);
+    let text = ungron_reader(io::Cursor::new(input.as_bytes()), color, json_spec)?;
     Ok(vec![text])
 }
 
@@ -811,15 +949,30 @@ mod tests {
     }
 
     #[test]
-    fn less_cached_is_strictly_antisymmetric_for_prefixes_and_sorts_cleanly() {
+    fn cmp_statements_is_strictly_antisymmetric_and_compares_numeric_keys_without_overflow() {
         let short = crate::lexer::statement_from_string("json.a = 1;");
         let long = crate::lexer::statement_from_string("json.a.b = 2;");
         let short_key = crate::lexer::statement_from_string("json.a = {};");
-        let empty = HashMap::new();
 
-        assert_eq!(less_cached(&short_key, &long, &empty), Ordering::Less);
-        assert_eq!(less_cached(&long, &short_key, &empty), Ordering::Greater);
-        assert_eq!(less_cached(&short, &short, &empty), Ordering::Equal);
+        assert_eq!(cmp_statements(&short_key, &long), Ordering::Less);
+        assert_eq!(cmp_statements(&long, &short_key), Ordering::Greater);
+        assert_eq!(cmp_statements(&short, &short), Ordering::Equal);
+
+        // Numeric keys beyond i64::MAX compare naturally without overflow
+        let huge = vec![
+            Token::new("json", TokenType::Bare),
+            Token::new("[", TokenType::LBrace),
+            Token::new("99999999999999999999", TokenType::NumericKey),
+            Token::new("]", TokenType::RBrace),
+        ];
+        let small = vec![
+            Token::new("json", TokenType::Bare),
+            Token::new("[", TokenType::LBrace),
+            Token::new("2", TokenType::NumericKey),
+            Token::new("]", TokenType::RBrace),
+        ];
+        assert_eq!(cmp_statements(&small, &huge), Ordering::Less);
+        assert_eq!(cmp_statements(&huge, &small), Ordering::Greater);
 
         // Two identical prefixes of different length (synthetic statements)
         let prefix = vec![Token::new("json", TokenType::Bare)];
@@ -828,8 +981,8 @@ mod tests {
             Token::new(".", TokenType::Dot),
             Token::new("a", TokenType::Bare),
         ];
-        assert_eq!(less_cached(&prefix, &longer, &empty), Ordering::Less);
-        assert_eq!(less_cached(&longer, &prefix, &empty), Ordering::Greater);
+        assert_eq!(cmp_statements(&prefix, &longer), Ordering::Less);
+        assert_eq!(cmp_statements(&longer, &prefix), Ordering::Greater);
 
         let mut list = vec![long.clone(), short_key.clone()];
         sort_statements(&mut list);

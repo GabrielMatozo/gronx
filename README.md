@@ -20,6 +20,7 @@
   <a href="#quick-start">Quick Start</a> ·
   <a href="#installation">Installation</a> ·
   <a href="#features">Features</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
   <a href="#compatibility-with-original-gron">Compatibility</a> ·
   <a href="#robustness-limits">Robustness</a> ·
   <a href="#contributing">Contributing</a>
@@ -41,7 +42,7 @@ json.user.likes[1] = "math";
 json.user.name = "Ada";
 ```
 
-```
+```console
 $ echo '{"user":{"name":"Ada","likes":["code","math"]}}' | gronx | grep likes | gronx --ungron
 {
   "user": {
@@ -53,11 +54,11 @@ $ echo '{"user":{"name":"Ada","likes":["code","math"]}}' | gronx | grep likes | 
 }
 ```
 
-> **Why gronx?** Pure-Rust, single static binary, no runtime. Deterministic
-> output (document order / lexicographic, your choice). Adds `--exec`,
-> `-n`/`--no-sort`, and hard robustness limits so hostile JSON fails cleanly
-> instead of crashing. Same output format as gron, so it drops into your
-> existing grep pipelines.
+> **Why gronx?** 100% safe Rust (`#![forbid(unsafe_code)]`), ~881 KiB stripped
+> static binary, zero runtime. Deterministic natural sort (`json[2]` before
+> `json[10]`) or document order (`-n`/`--no-sort`). True incremental `--stream`
+> (works live with `tail -f`), linear-memory `O(N)` `--ungron`, `--exec CMD`,
+> and hard robustness limits so hostile JSON fails cleanly instead of crashing.
 
 ---
 
@@ -134,7 +135,7 @@ alias ungron="gronx --ungron"
 <details>
 <summary>Package managers and prebuilt binaries</summary>
 
-`gronx` v0.1.0 is published on crates.io and ships prebuilt binaries for
+`gronx` is published on crates.io and ships prebuilt binaries for
 Linux (musl), macOS, and Windows via GitHub Releases.
 
 | Ecosystem | Install | |
@@ -159,22 +160,26 @@ Linux (musl), macOS, and Windows via GitHub Releases.
 
 - ⚡ **Greppable JSON** — every value becomes a `path = value;` line with the
   absolute path, so `grep`, `sed`, `awk`, and `cut` just work.
-- 🔄 **`--ungron`** — rebuild JSON from a (possibly filtered) set of lines.
-  Array gaps are padded with `null`.
-- 🏷 **`--values`** — print only the raw scalar values, unquoted/unescaped,
-  like `jq -r`.
-- 🎞 **`--stream`** — one JSON object per input line, prefixed `json[0]`,
-  `json[1]`, … (handles NDJSON).
+- 🔄 **`--ungron`** — rebuild JSON incrementally in linear `O(N)` memory from a
+  (possibly filtered) set of lines. Array gaps are padded with `null`.
+- 🏷 **`--values`** — stream and print only the raw scalar values, unquoted and
+  unescaped, like `jq -r`.
+- 🎞 **`--stream`** — true line-by-line incremental NDJSON streaming (`json[0]`,
+  `json[1]`, …); outputs immediately without waiting for EOF (`tail -f logs.ndjson | gronx --stream`).
 - 🧩 **`--json`** — emit/consume the `[[path], value]` JSON-stream form; pairs
   with `--ungron`.
 - 🎨 **Colorized output** on a TTY by default (gron's palette); `-c` to force,
   `-m` or `NO_COLOR=1` to disable. ANSI-free when piped.
-- 🚀 **Deterministic** — lexicographic sort by default, or preserve document
-  order with `-n`/`--no-sort`.
+- 🚀 **Deterministic** — natural sort (`json[2]` before `json[10]`) by default,
+  or preserve document order with `-n`/`--no-sort`.
 - 🎬 **`--exec CMD`** — run a command for each output line, appending the line
   as an argument (`-e`). *(gronx extension)*
-- 🛡 **Robust by design** — depth/index limits return clean errors instead of
-  stack-overflowing or exhausting memory. See [Robustness Limits](#robustness-limits).
+- 🛡 **100% safe & robust by design** — `#![forbid(unsafe_code)]`; depth, line,
+  and index limits return clean errors instead of stack-overflowing or
+  exhausting memory. See [Robustness Limits](#robustness-limits).
+- 📚 **CLI + Rust library** — use `gronx` from the shell or embed its
+  `gron` / `gron_stream_reader` / `gron_values_reader` / `ungron_reader` APIs
+  in your own Rust crates.
 - 🌍 **Unicode-safe** — emoji, accented keys, and arbitrary-precision integers
   round-trip exactly.
 
@@ -228,6 +233,36 @@ the compatibility table.)*
 
 ---
 
+## Benchmarks
+
+Stripped release binary size (`x86_64` Linux, LTO + `codegen-units = 1` + `strip = true`): **881 KiB** (`902,048` bytes).
+
+Median of 3 runs on Linux (12-thread CPU) flattening and ungronning flat JSON arrays:
+
+| Workload | Command | Median Time | Peak RSS |
+| -------- | ------- | ----------- | -------- |
+| 100,000 items (`0.19 MiB` JSON) | `gronx` (natural sort) | 71 ms | 67.2 MiB |
+| 100,000 items (`0.19 MiB` JSON) | `gronx --no-sort` | 68 ms | 66.5 MiB |
+| 100,000 items (`1.61 MiB` gron) | `gronx --ungron` | 38 ms | 15.2 MiB |
+| 1,000,000 items (`1.91 MiB` JSON) | `gronx` (natural sort) | 666 ms | 639.8 MiB |
+| 1,000,000 items (`1.91 MiB` JSON) | `gronx --no-sort` | 643 ms | 639.7 MiB |
+| 1,000,000 items (`17.06 MiB` gron) | `gronx --ungron` | 354 ms | 107.1 MiB |
+
+Reproduce locally:
+
+```console
+$ python3 -c 'print("[" + ",".join(["1"]*1_000_000) + "]")' > /tmp/1m.json
+$ gronx --no-sort /tmp/1m.json > /tmp/1m.gron
+$ gronx --ungron /tmp/1m.gron > /dev/null
+```
+
+### How `gronx` compares
+
+- **vs [`gron`](https://github.com/tomnomnom/gron) (Go):** drop-in compatible flags and output, adds `-n`/`--no-sort` (deterministic document order instead of Go's randomized map iteration) and `--exec`, uses safe depth guards instead of crashing on deep ungron inputs (~900 levels), and ships as an embeddable Rust library crate.
+- **vs [`fastgron`](https://github.com/adamritter/fastgron) (C++/SIMD):** `fastgron` targets raw SIMD throughput; `gronx` focuses on **100% safe Rust (`#![forbid(unsafe_code)]`)**, zero runtime/C++ dependencies, true incremental `--stream`, `cargo install` / `crates.io` library integration, and strict adversarial limits.
+
+---
+
 ## Compatibility with original gron
 
 | Feature / Flag            | gron (Go) | gronx (Rust) | Notes |
@@ -252,8 +287,9 @@ the compatibility table.)*
 
 ## Robustness Limits
 
-Hostile or malformed input must not crash the process. `ungron` enforces two
-limits and reports them as **clean errors with exit code 5**:
+Hostile or malformed input must not crash the process. `gronx` enforces strict
+limits and reports violations as **clean errors with exit code 5** (or exit code
+2/3 for oversized lines):
 
 - **Max nesting depth: 512.** A statement deeper than 512 levels (e.g.
   `json[0][0]…[0] = 1;`) fails cleanly instead of overflowing the stack.
@@ -262,9 +298,16 @@ limits and reports them as **clean errors with exit code 5**:
 - **Max array index: 1,000,000.** A statement like `json[100000000] = "x";`
   would try to allocate ~1.6 GB; it is rejected immediately. Indexes that
   overflow `usize` are also rejected cleanly.
+- **Max line length (stream / ungron / values): 1 MiB (`MAX_LINE_BYTES`).**
+  Single lines larger than 1 MiB are bounded at read time and fail cleanly
+  without buffering unbounded stdin in RAM.
+- **Linear `O(N)` `--ungron` reconstruction.** Statements fold directly into
+  one in-place JSON tree (`UngronBuilder`), so reconstructing 1,000,000 array
+  elements uses ~107 MiB peak RSS instead of quadratic intermediate clones.
 
-Both are configurable at compile time via `MAX_UNGRON_DEPTH` and
-`MAX_ARRAY_INDEX` in `src/ungron.rs`. On the flatten side, JSON parse depth
+These limits are configurable at compile time via `MAX_UNGRON_DEPTH` and
+`MAX_ARRAY_INDEX` in `src/ungron.rs`, and `MAX_LINE_BYTES` in `src/lib.rs`. On
+the flatten side, JSON parse depth
 is bounded by serde_json's default (128) — lower than gron's, but always a
 clean error, never a crash.
 
@@ -276,7 +319,7 @@ clean error, never a crash.
 files to load. Behavior is controlled entirely by flags:
 
 - **Color**: on a TTY by default; disable with `-m` or `NO_COLOR=1`.
-- **Order**: lexicographic by default; `-n`/`--no-sort` for document order.
+- **Order**: natural sort (`json[2]` before `json[10]`) by default; `-n`/`--no-sort` for document order.
 - **Output form**: plain assignments, `--json` stream, or `--values`.
 
 For persistent aliases, add them to your shell rc:

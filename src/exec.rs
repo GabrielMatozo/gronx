@@ -75,30 +75,53 @@ pub fn split_words(cmd: &str) -> Vec<String> {
     words
 }
 
+/// Pre-parsed `--exec` command ready to run once per streamed output line.
+#[derive(Debug, Clone)]
+pub struct ExecCommand {
+    program: String,
+    args: Vec<String>,
+}
+
+impl ExecCommand {
+    /// Parses a command template with [`split_words`].
+    pub fn parse(cmd: &str) -> Result<Self, String> {
+        let mut words = split_words(cmd);
+        if words.is_empty() {
+            return Err("empty command in --exec".to_string());
+        }
+        let program = words.remove(0);
+        Ok(Self {
+            program,
+            args: words,
+        })
+    }
+
+    /// Runs the command once with `line` appended as the final argument.
+    pub fn run_line(&self, line: &str) -> Result<(), String> {
+        let status = Command::new(&self.program)
+            .args(&self.args)
+            .arg(line)
+            .status()
+            .map_err(|e| format!("failed to execute '{}': {e}", self.program))?;
+        if !status.success() {
+            return Err(format!(
+                "command '{}' exited with {status} (line: {line})",
+                self.program
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Executes `cmd` for each line, passing the line as the final argument.
 ///
 /// The child's stdout/stderr are inherited (they go to the process's stdout).
 /// If the command cannot be started or exits with a non-zero status, an
 /// error is returned.
 pub fn exec_lines(cmd: &str, lines: &[String]) -> Result<(), String> {
-    let words = split_words(cmd);
-    if words.is_empty() {
-        return Err("empty command in --exec".to_string());
-    }
-    let program = &words[0];
-    let args = &words[1..];
-
+    let runner = ExecCommand::parse(cmd)?;
     for line in lines {
-        let mut child = Command::new(program);
-        child.args(args).arg(line);
-        let status = child
-            .status()
-            .map_err(|e| format!("failed to execute '{program}': {e}"))?;
-        if !status.success() {
-            return Err(format!(
-                "command '{program}' exited with {status} (line: {line})"
-            ));
-        }
+        runner.run_line(line)?;
     }
     Ok(())
 }

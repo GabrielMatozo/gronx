@@ -8,10 +8,10 @@ license = "MIT"
 authors = ["GabrielMatozo"]
 readme = "README.md"
 repository = "https://github.com/GabrielMatozo/gronx"
-homepage = "https://github.com/GabrielMatozo/gronx"
 documentation = "https://docs.rs/gronx"
 keywords = ["json", "cli", "gron", "grep"]
 categories = ["command-line-utilities"]
+exclude = [".github/", "assets/"]
 
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
@@ -19,3 +19,13 @@ clap = { version = "4", features = ["derive"] }
 
 [profile.release]
 lto = true
+codegen-units = 1
+strip = true
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.{ archive-format }"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"

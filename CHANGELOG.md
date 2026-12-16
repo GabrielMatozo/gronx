@@ -1,0 +1,54 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- `#![forbid(unsafe_code)]` crate-wide safety guarantee in `gronx`.
+- Streaming reader APIs (`gron_stream_reader`, `gron_values_reader`, `ungron_reader`)
+  and `UngronBuilder` for incremental `O(N)` processing.
+- `ExecCommand` pre-parsed command runner for streaming `--exec` execution.
+- `[package.metadata.binstall]` metadata in `Cargo.toml` for direct
+  `cargo binstall gronx` prebuilt binary installation.
+- `Benchmarks` section and updated `Robustness Limits` in `README.md`.
+- Derived `Default`, `PartialEq`, `Eq` on `Config`, and `Clone`, `PartialEq`, `Eq`
+  on `UngronError` and `GronxError`.
+
+### Changed
+- **Performance (`--ungron`):** Replaced `O(N^2)` intermediate `Value` tree allocation
+  and recursive cloning with `UngronBuilder` + `insert_path` + in-place merging
+  (`1,000,000` elements now ungron in ~354 ms at ~107 MiB peak RSS instead of
+  exhausting system memory).
+- **Streaming (`--stream`, `--values`, `--ungron`):** CLI now reads line by line
+  via `BufRead` with bounded 1 MiB line reads instead of buffering all of stdin up
+  front; `--stream` flushes each output batch immediately before EOF.
+- **Lexer (`src/lexer.rs`):** Eliminated per-line `Vec<char>` allocation by slicing
+  `&str` directly; added horizontal tab (`\t`) whitespace handling around `=` / `;`.
+- **Sorting (`src/lib.rs`):** Replaced per-sort `HashMap<String, i64>` allocation with
+  zero-allocation numeric key comparison (`cmp_numeric_key`) that also works past
+  `i64::MAX`, fixed prefix antisymmetry, and switched float comparisons to
+  `f64::total_cmp`.
+- **Release profile (`Cargo.toml`):** Enabled `codegen-units = 1` and `strip = true`
+  (~881 KiB stripped Linux release binary), removed redundant `package.homepage`,
+  and excluded `.github/` + `assets/` from published crates.io archives.
+
+### Fixed
+- Lexer now strictly validates boolean/null/empty-container literals and unclosed
+  strings instead of mis-tokenizing typos like `tree` or `faaa` as `true`/`false`.
+- Made `cli::tests::color_enabled_defaults_to_tty_and_no_color` deterministic under
+  interactive TTYs/PTYs.
+- Fixed potential 2-pipe deadlock in integration test helper `run_with_stdin`.
+- Avoided full-buffer reallocation when stripping UTF-8 BOM in `read_input`.
+
+## [0.1.0] - 2026-12-15
+
+### Added
+- Initial release of `gronx` (Rust port of `tomnomnom/gron`) with CLI and library
+  APIs: flatten, `--ungron`, `--values`, `--stream`, `--json`, `--colorize`,
+  `--monochrome` (`NO_COLOR`), `-n`/`--no-sort`, and `--exec`.
+- Robustness limits (`MAX_UNGRON_DEPTH = 512`, `MAX_ARRAY_INDEX = 1_000_000`,
+  `MAX_LINE_BYTES = 1 MiB`) and GitHub Actions CI + cross-platform release workflows.

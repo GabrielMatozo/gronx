@@ -47,50 +47,57 @@ enum LexState {
     Stop,
 }
 
-struct Lexer {
-    chars: Vec<char>,
+struct Lexer<'a> {
+    input: &'a str,
     pos: usize,
     token_start: usize,
     tokens: Vec<Token>,
-    last_consumed: bool,
+    last_width: usize,
 }
 
-impl Lexer {
-    fn new(text: &str) -> Self {
+impl<'a> Lexer<'a> {
+    fn new(text: &'a str) -> Self {
         Lexer {
-            chars: text.chars().collect(),
+            input: text,
             pos: 0,
             token_start: 0,
             tokens: Vec::new(),
-            last_consumed: false,
+            last_width: 0,
         }
+    }
+
+    /// Remaining unconsumed input slice.
+    fn rest(&self) -> &'a str {
+        &self.input[self.pos..]
     }
 
     /// Gets the next rune (`\u{FFFD}` at end of input, without advancing).
     fn next(&mut self) -> char {
-        if self.pos >= self.chars.len() {
-            self.last_consumed = false;
-            return RUNE_ERROR;
+        match self.rest().chars().next() {
+            Some(c) => {
+                let w = c.len_utf8();
+                self.pos += w;
+                self.last_width = w;
+                c
+            }
+            None => {
+                self.last_width = 0;
+                RUNE_ERROR
+            }
         }
-        let c = self.chars[self.pos];
-        self.pos += 1;
-        self.last_consumed = true;
-        c
     }
 
     /// Moves the lexer back one rune (only valid right after a consuming `next`).
     fn backup(&mut self) {
-        if self.last_consumed && self.pos > 0 {
-            self.pos -= 1;
-            self.last_consumed = false;
+        if self.last_width > 0 && self.pos >= self.last_width {
+            self.pos -= self.last_width;
+            self.last_width = 0;
         }
     }
 
     /// Peeks at the next rune without consuming it.
-    fn peek(&mut self) -> char {
-        let r = self.next();
-        self.backup();
-        r
+    fn peek(&self) -> char {
+        self.rest().chars().next().unwrap_or(RUNE_ERROR)
     }
 
     /// Skips the current (in-progress) token.
@@ -100,9 +107,25 @@ impl Lexer {
 
     /// Emits the token covering `token_start..pos` and starts a new one.
     fn emit(&mut self, typ: TokenType) {
-        let text: String = self.chars[self.token_start..self.pos].iter().collect();
+        let text = &self.input[self.token_start..self.pos];
         self.token_start = self.pos;
         self.tokens.push(Token::new(text, typ));
+    }
+
+    fn is_value_boundary(ch: Option<char>) -> bool {
+        matches!(ch, None | Some(' ' | '\t' | ';'))
+    }
+
+    /// Consumes `kw` only when it matches completely and ends at whitespace, `;`, or EOF.
+    fn accept_exact_keyword(&mut self, kw: &str) -> bool {
+        let rest = self.rest();
+        if rest.starts_with(kw) && Self::is_value_boundary(rest[kw.len()..].chars().next()) {
+            self.pos += kw.len();
+            self.last_width = 0;
+            true
+        } else {
+            false
+        }
     }
 
     /// Consumes the current rune if it is in `valid`, backs up otherwise.
@@ -207,7 +230,7 @@ impl Lexer {
             LexState::BareWord
         } else if r == '[' {
             LexState::Braces
-        } else if r == ' ' || r == '=' {
+        } else if r == ' ' || r == '\t' || r == '=' {
             LexState::Value
         } else if r == '-' {
             // `grep -A` etc. can add `--` lines to output; we ignore them
@@ -285,41 +308,47 @@ impl Lexer {
 
     /// Reads the value at the end of a statement.
     fn lex_value(&mut self) -> LexState {
-        self.accept_run(" ");
+        self.accept_run(" \t");
         self.ignore();
         if !self.accept("=") {
             return LexState::Stop;
         }
         self.emit(TokenType::Equals);
-        self.accept_run(" ");
+        self.accept_run(" \t");
         self.ignore();
 
         if self.accept("\"") {
             self.accept_until_unescaped("\"");
-            self.accept("\"");
+            if !self.accept("\"") {
+                self.emit(TokenType::Error);
+                return LexState::Stop;
+            }
             self.emit(TokenType::Str);
-        } else if self.accept("t") {
-            self.accept_run("rue");
+        } else if self.accept_exact_keyword("true") {
             self.emit(TokenType::True);
-        } else if self.accept("f") {
-            self.accept_run("alse");
+        } else if self.accept_exact_keyword("false") {
             self.emit(TokenType::False);
-        } else if self.accept("n") {
-            self.accept_run("ul");
+        } else if self.accept_exact_keyword("null") {
             self.emit(TokenType::Null);
-        } else if self.accept("[") {
-            self.accept("]");
+        } else if self.accept_exact_keyword("[]") {
             self.emit(TokenType::EmptyArray);
-        } else if self.accept("{") {
-            self.accept("}");
+        } else if self.accept_exact_keyword("{}") {
             self.emit(TokenType::EmptyObject);
-        } else {
-            // Assume a number
+        } else if matches!(self.peek(), '-' | '0'..='9') {
             self.accept_until(";");
+            let trimmed_len = self.input[self.token_start..self.pos]
+                .trim_end_matches([' ', '\t'])
+                .len();
+            self.pos = self.token_start + trimmed_len;
+            self.last_width = 0;
             self.emit(TokenType::Number);
+        } else {
+            self.accept_until(";");
+            self.emit(TokenType::Error);
+            return LexState::Stop;
         }
 
-        self.accept_run(" ");
+        self.accept_run(" \t");
         self.ignore();
         if self.accept(";") {
             self.emit(TokenType::Semi);
@@ -471,5 +500,24 @@ mod tests {
     #[test]
     fn value_without_semicolon_is_accepted() {
         assert_eq!(types("json.a = 1"), [Bare, Dot, Bare, Equals, Number]);
+    }
+
+    #[test]
+    fn rejects_broken_literals_and_unclosed_strings() {
+        assert_eq!(types("json.a = tree;").last(), Some(&TokenType::Error));
+        assert_eq!(types("json.a = tru;").last(), Some(&TokenType::Error));
+        assert_eq!(types("json.a = faaa;").last(), Some(&TokenType::Error));
+        assert_eq!(types("json.a = nu;").last(), Some(&TokenType::Error));
+        assert_eq!(types("json.a = \"unclosed").last(), Some(&TokenType::Error));
+    }
+
+    #[test]
+    fn handles_tab_whitespace_around_equals_and_semicolon() {
+        let s = statement_from_string("json.a\t=\t42\t;");
+        assert_eq!(
+            s.iter().map(|t| t.typ).collect::<Vec<_>>(),
+            [Bare, Dot, Bare, Equals, Number, Semi]
+        );
+        assert_eq!(s[4].text, "42");
     }
 }

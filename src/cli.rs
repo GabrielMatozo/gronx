@@ -5,11 +5,13 @@
 
 use clap::Parser;
 use std::fs::File;
-use std::io::{self, BufWriter, IsTerminal, Read, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, IsTerminal, Read, Write};
 
 use crate::exec;
-use crate::{gron, gron_stream, gron_values, ungron, Config, GronxError};
-use crate::{EXIT_EXEC, EXIT_OK, EXIT_OPEN_FILE, EXIT_READ_INPUT};
+use crate::{
+    gron, gron_stream_reader, gron_values_reader, ungron_reader, Config, GronxError, EXIT_EXEC,
+    EXIT_OK, EXIT_OPEN_FILE, EXIT_READ_INPUT,
+};
 
 const AFTER_HELP: &str = "\
 Exit Codes:
@@ -89,15 +91,32 @@ impl Cli {
     /// otherwise color is used only when stdout is a TTY (and `NO_COLOR`
     /// is not set). `--monochrome` forces it off.
     fn color_enabled(&self) -> bool {
+        let tty = io::stdout().is_terminal();
+        let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
+        self.color_enabled_with(tty, no_color)
+    }
+
+    fn color_enabled_with(&self, tty: bool, no_color: bool) -> bool {
         if self.colorize {
             return true;
         }
         if self.monochrome {
             return false;
         }
-        let tty = io::stdout().is_terminal();
-        let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
         tty && !no_color
+    }
+}
+
+/// Opens a buffered reader for a file path or stdin (`-` or absent).
+fn open_reader(path: Option<&str>) -> Result<Box<dyn BufRead>, GronxError> {
+    match path {
+        Some(path) if path != "-" => {
+            let file = File::open(path).map_err(|e| {
+                GronxError::new(EXIT_OPEN_FILE, format!("failed to open file '{path}': {e}"))
+            })?;
+            Ok(Box::new(BufReader::new(file)))
+        }
+        _ => Ok(Box::new(BufReader::new(io::stdin()))),
     }
 }
 
@@ -126,12 +145,85 @@ fn read_input(path: Option<&str>) -> Result<String, GronxError> {
         }
     };
 
-    // Strip UTF-8 BOM if present at the start of the input
-    if buf.starts_with('\u{feff}') {
-        buf = buf.trim_start_matches('\u{feff}').to_string();
+    // Strip UTF-8 BOM in-place if present at the start of the input
+    let bom_len = buf.len() - buf.trim_start_matches('\u{feff}').len();
+    if bom_len > 0 {
+        buf.drain(..bom_len);
     }
 
     Ok(buf)
+}
+
+/// Runs a streaming line-producing function directly to stdout (with optional
+/// per-line flushing) or via `--exec`, handling BrokenPipe cleanly.
+fn run_streaming<F>(exec_cmd: Option<&str>, flush_each: bool, mut producer: F) -> i32
+where
+    F: FnMut(&mut dyn FnMut(String) -> Result<(), GronxError>) -> Result<(), GronxError>,
+{
+    if let Some(cmd) = exec_cmd {
+        let runner = match exec::ExecCommand::parse(cmd) {
+            Ok(r) => r,
+            Err(message) => {
+                eprintln!("{message}");
+                return EXIT_EXEC as i32;
+            }
+        };
+        let mut emit_exec = |line: String| {
+            runner
+                .run_line(&line)
+                .map_err(|message| GronxError::new(EXIT_EXEC, message))
+        };
+        return match producer(&mut emit_exec) {
+            Ok(()) => EXIT_OK as i32,
+            Err(e) => report_error(&e),
+        };
+    }
+
+    let stdout = io::stdout();
+    let mut writer = BufWriter::new(stdout.lock());
+    let mut broken_pipe = false;
+    let mut emit_stdout = |line: String| -> Result<(), GronxError> {
+        if broken_pipe {
+            return Ok(());
+        }
+        if let Err(e) = writeln!(writer, "{line}") {
+            if e.kind() == io::ErrorKind::BrokenPipe {
+                broken_pipe = true;
+                return Err(GronxError::new(EXIT_OK, ""));
+            }
+            return Err(GronxError::new(
+                EXIT_READ_INPUT,
+                format!("failed to write output: {e}"),
+            ));
+        }
+        if flush_each {
+            if let Err(e) = writer.flush() {
+                if e.kind() == io::ErrorKind::BrokenPipe {
+                    broken_pipe = true;
+                    return Err(GronxError::new(EXIT_OK, ""));
+                }
+                return Err(GronxError::new(
+                    EXIT_READ_INPUT,
+                    format!("failed to write output: {e}"),
+                ));
+            }
+        }
+        Ok(())
+    };
+
+    match producer(&mut emit_stdout) {
+        Ok(()) => {
+            if let Err(e) = writer.flush() {
+                if e.kind() != io::ErrorKind::BrokenPipe {
+                    eprintln!("failed to write output: {e}");
+                    return EXIT_READ_INPUT as i32;
+                }
+            }
+            EXIT_OK as i32
+        }
+        Err(_) if broken_pipe => EXIT_OK as i32,
+        Err(e) => report_error(&e),
+    }
 }
 
 /// Writes each line to stdout, or runs the `--exec` command per line.
@@ -184,23 +276,44 @@ pub fn run() -> i32 {
         json: cli.json,
     };
 
+    // Action precedence mirrors the original: ungron > values > stream > gron
+    if cli.ungron {
+        let reader = match open_reader(cli.input.as_deref()) {
+            Ok(r) => r,
+            Err(e) => return report_error(&e),
+        };
+        return match ungron_reader(reader, color, cli.json) {
+            Ok(text) => write_output(&[text], cli.exec.as_deref()),
+            Err(e) => report_error(&e),
+        };
+    }
+
+    if cli.values {
+        let mut reader = match open_reader(cli.input.as_deref()) {
+            Ok(r) => r,
+            Err(e) => return report_error(&e),
+        };
+        return run_streaming(cli.exec.as_deref(), false, |emit| {
+            gron_values_reader(&mut reader, emit)
+        });
+    }
+
+    if cli.stream {
+        let mut reader = match open_reader(cli.input.as_deref()) {
+            Ok(r) => r,
+            Err(e) => return report_error(&e),
+        };
+        return run_streaming(cli.exec.as_deref(), true, |emit| {
+            gron_stream_reader(&mut reader, &cfg, emit)
+        });
+    }
+
     let input = match read_input(cli.input.as_deref()) {
         Ok(input) => input,
         Err(e) => return report_error(&e),
     };
 
-    // Action precedence mirrors the original: ungron > values > stream > gron
-    let result = if cli.ungron {
-        ungron(&input, color, cli.json)
-    } else if cli.values {
-        gron_values(&input)
-    } else if cli.stream {
-        gron_stream(&input, &cfg)
-    } else {
-        gron(&input, &cfg)
-    };
-
-    match result {
+    match gron(&input, &cfg) {
         Ok(lines) => write_output(&lines, cli.exec.as_deref()),
         Err(e) => report_error(&e),
     }
@@ -242,8 +355,9 @@ mod tests {
 
     #[test]
     fn color_enabled_defaults_to_tty_and_no_color() {
-        // In tests stdout is not a TTY, so it should be off unless a flag forces it.
         let cli = cli_with(false, false, false, false);
-        assert!(!cli.color_enabled());
+        assert!(!cli.color_enabled_with(false, false));
+        assert!(cli.color_enabled_with(true, false));
+        assert!(!cli.color_enabled_with(true, true));
     }
 }

@@ -27,7 +27,7 @@ pub const MAX_ARRAY_INDEX: usize = 1_000_000;
 
 /// Ungron error. Recoverable errors (blank lines, `--` from grep) cause the
 /// line to be ignored; fatal errors stop execution.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UngronError {
     Recoverable(&'static str),
     Fatal(String),

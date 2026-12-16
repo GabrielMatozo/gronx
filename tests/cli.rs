@@ -1,8 +1,7 @@
 //! BDD-style integration tests for the `gronx` binary.
 //!
 //! Each test is a scenario named `given_<context>_when_<action>_then_<outcome>`.
-//! The full Given/When/Then narrative lives in `README.md` (section
-//! "Testing — BDD scenarios").
+//! See `CONTRIBUTING.md` for the TDD/BDD workflow and scenario conventions.
 //!
 //! Only `std::process::Command` is used — no extra test dependencies.
 
@@ -16,7 +15,8 @@ fn gronx_command() -> Command {
     Command::new(env!("CARGO_BIN_EXE_gronx"))
 }
 
-/// Runs gronx with the given args, feeding `input` through stdin.
+/// Runs gronx with the given args, feeding `input` through stdin concurrently
+/// so streaming subcommands never deadlock on full stdout/stderr pipe buffers.
 fn run_with_stdin(args: &[&str], input: &str) -> Output {
     let mut child = gronx_command()
         .args(args)
@@ -25,15 +25,16 @@ fn run_with_stdin(args: &[&str], input: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("gronx should spawn");
-    // If the child exits before reading stdin (e.g. --version), writing may
-    // fail with EPIPE; that is fine for the tests, so write errors are ignored.
-    let _ = child
-        .stdin
-        .as_mut()
-        .expect("piped stdin")
-        .write_all(input.as_bytes());
-    drop(child.stdin.take());
-    child.wait_with_output().expect("gronx should run")
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    std::thread::scope(|s| {
+        s.spawn(move || {
+            // If the child exits before reading all stdin (e.g. --version or early error),
+            // writing may fail with EPIPE; ignore write errors.
+            let _ = stdin.write_all(input.as_bytes());
+            drop(stdin);
+        });
+        child.wait_with_output().expect("gronx should run")
+    })
 }
 
 /// Runs gronx with the given args and no stdin (null).
@@ -1052,4 +1053,59 @@ fn given_consumer_closes_stdout_early_when_gronned_then_stops_quietly() {
         "broken pipe on stdout must exit 0, got stderr: {}",
         stderr_text(&output)
     );
+}
+
+#[test]
+fn given_stream_pipe_stays_open_when_line_written_then_outputs_before_eof() {
+    use std::io::BufRead;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    // Given: `gronx --stream` with an open piped stdin
+    let mut child = gronx_command()
+        .arg("--stream")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("gronx --stream should spawn");
+
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    let stdout = child.stdout.take().expect("piped stdout");
+
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut reader = std::io::BufReader::new(stdout);
+        for _ in 0..3 {
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_ok() {
+                let _ = tx.send(line.trim_end_matches(['\r', '\n']).to_string());
+            }
+        }
+    });
+
+    // When: write one line and flush WITHOUT closing stdin
+    stdin.write_all(b"{\"a\":1}\n").expect("write stream line");
+    stdin.flush().expect("flush stdin");
+
+    // Then: all 3 lines arrive immediately before EOF
+    let mut got = Vec::new();
+    for _ in 0..3 {
+        let line = rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("stream output should arrive before stdin EOF");
+        got.push(line);
+    }
+    assert_eq!(got, ["json = [];", "json[0] = {};", "json[0].a = 1;"]);
+
+    drop(stdin);
+    let output = child.wait_with_output().expect("gronx should exit cleanly");
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn given_values_with_invalid_literal_when_run_then_exits_code_5() {
+    let output = run_with_stdin(&["-v"], "json.a = tree;\n");
+    assert_eq!(output.status.code(), Some(5));
+    assert!(stderr_text(&output).contains("failed to parse"));
 }
