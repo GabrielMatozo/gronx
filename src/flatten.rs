@@ -2,7 +2,9 @@
 //! and conversion to text/JSON-stream.
 
 use serde_json::Value;
+use std::cmp::Ordering;
 
+use crate::cmp_statements;
 use crate::identifier::valid_identifier;
 use crate::token::{quote_string, Token, TokenType};
 
@@ -115,38 +117,7 @@ pub fn fill(ss: &mut Vec<Statement>, prefix: &Statement, v: &Value) -> Result<()
 /// - numeric keys compare as integers (`json[2]` before `json[10]`);
 /// - two numeric values compare as floats; everything else by text.
 pub fn less(a: &Statement, b: &Statement) -> bool {
-    for (i, ta) in a.iter().enumerate() {
-        if b.len() < i + 1 {
-            // b is shorter than a, so it should come first
-            return false;
-        }
-        if *ta == b[i] {
-            continue;
-        }
-        let tb = &b[i];
-        // An equals always comes first
-        if ta.typ == TokenType::Equals {
-            return true;
-        }
-        if tb.typ == TokenType::Equals {
-            return false;
-        }
-        // Two numeric keys: integer comparison
-        if ta.typ == TokenType::NumericKey && tb.typ == TokenType::NumericKey {
-            let ia: i64 = ta.text.parse().unwrap_or(0);
-            let ib: i64 = tb.text.parse().unwrap_or(0);
-            return ia < ib;
-        }
-        // If neither token is a number, just do a string comparison
-        if ta.typ != TokenType::Number || tb.typ != TokenType::Number {
-            return ta.text < tb.text;
-        }
-        // Two numbers: floating point comparison
-        let na: f64 = ta.text.parse().unwrap_or(0.0);
-        let nb: f64 = tb.text.parse().unwrap_or(0.0);
-        return na < nb;
-    }
-    true
+    cmp_statements(a, b) == Ordering::Less
 }
 
 /// Converts an assignment statement to its JSON representation

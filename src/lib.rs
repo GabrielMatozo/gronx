@@ -124,7 +124,9 @@ fn sort_statements(ss: &mut [Statement]) {
     ss.sort_by(cmp_statements);
 }
 
-fn cmp_statements(a: &Statement, b: &Statement) -> Ordering {
+/// Compare two statements using gron's natural sort order.
+/// Returns Ordering (not bool) for use with `sort_by`.
+pub(crate) fn cmp_statements(a: &Statement, b: &Statement) -> Ordering {
     for (i, ta) in a.iter().enumerate() {
         if b.len() < i + 1 {
             return Ordering::Greater;
@@ -260,7 +262,9 @@ fn read_line_limited<R: BufRead>(
             "input line exceeds 1 MiB limit",
         ));
     }
-    String::from_utf8(raw.clone())
+    // Use std::mem::take to avoid cloning the buffer; the caller reuses it and
+    // clears it at the start of the next iteration anyway.
+    String::from_utf8(std::mem::take(raw))
         .map(Some)
         .map_err(|e| GronxError::new(EXIT_READ_INPUT, format!("input is not valid UTF-8: {e}")))
 }
@@ -460,7 +464,18 @@ where
                     })?;
                     emit(text)?;
                 }
-                TokenType::Number | TokenType::True | TokenType::False | TokenType::Null => {
+                TokenType::Number => {
+                    // Validate that the number is a valid JSON number.
+                    // This prevents emitting invalid numbers like "1x" verbatim.
+                    serde_json::from_str::<serde_json::Number>(&t.text).map_err(|e| {
+                        GronxError::new(
+                            EXIT_PARSE_STATEMENTS,
+                            format!("invalid number value in '{line}': {e}"),
+                        )
+                    })?;
+                    emit(t.text.clone())?;
+                }
+                TokenType::True | TokenType::False | TokenType::Null => {
                     emit(t.text.clone())?;
                 }
                 _ => {}
