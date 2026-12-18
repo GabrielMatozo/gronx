@@ -249,6 +249,10 @@ fn insert_path(
     let mut node = root.as_mut().expect("checked non-none root");
     let mut iter = keys.into_iter();
     let mut depth = 0usize;
+    // Track if the last key we descended into was an array index
+    // so we can apply gron's null-skip semantics at the leaf:
+    // null never overwrites an already-defined array element.
+    let mut last_was_array = false;
 
     while let Some(key) = iter.next() {
         match key {
@@ -257,6 +261,7 @@ fn insert_path(
                     if map.contains_key(&k) {
                         node = map.get_mut(&k).expect("checked key present");
                         depth += 1;
+                        last_was_array = false;
                     } else {
                         map.insert(k, fold_path(iter, value));
                         return Ok(());
@@ -279,6 +284,7 @@ fn insert_path(
                     }
                     node = &mut arr[idx];
                     depth += 1;
+                    last_was_array = true;
                 }
                 Value::Object(_) => return Err(fatal("cannot merge object with non-object")),
                 _ => {
@@ -289,6 +295,11 @@ fn insert_path(
         }
     }
 
+    // gron semantics: null does NOT overwrite an already-defined array element.
+    // For objects, "last wins" is correct (null overwrites).
+    if last_was_array && value.is_null() {
+        return Ok(());
+    }
     merge_in_place(node, value, depth)
 }
 
@@ -1307,5 +1318,20 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(v_arr[0], 1);
+    }
+
+    #[test]
+    fn ungron_array_element_not_overwritten_by_null() {
+        // gron semantics: a defined array element is NOT overwritten by null
+        // null only fills empty slots, never clobbers existing values
+        let out = ungron_str("json.a[0] = 1;\njson.a[0] = null;\n");
+        assert_eq!(out, "{\n  \"a\": [\n    1\n  ]\n}");
+    }
+
+    #[test]
+    fn ungron_array_element_null_then_value_wins() {
+        // null first, then a value: value wins
+        let out = ungron_str("json.a[0] = null;\njson.a[0] = 1;\n");
+        assert_eq!(out, "{\n  \"a\": [\n    1\n  ]\n}");
     }
 }
