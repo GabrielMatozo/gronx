@@ -8,9 +8,11 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, IsTerminal, Read, Write};
 
 use crate::exec;
+use crate::fetch;
+use crate::filter::Filter;
 use crate::{
-    gron, gron_stream_reader, gron_values_reader, ungron_reader, Config, GronxError, EXIT_EXEC,
-    EXIT_OK, EXIT_OPEN_FILE, EXIT_READ_INPUT,
+    gron_stream_reader, gron_values_reader, gron_with_filter, ungron_reader, Config, GronxError,
+    EXIT_EXEC, EXIT_OK, EXIT_OPEN_FILE, EXIT_READ_INPUT,
 };
 
 const AFTER_HELP: &str = "\
@@ -19,16 +21,18 @@ Exit Codes:
   1  Failed to open file
   2  Failed to read input, write output, or oversized line
   3  Failed to form statements
-  4  Reserved (unused: gronx has no URL fetch)
+  4  Failed to fetch URL
   5  Failed to parse statements (malformed input or robustness limits)
   6  Reserved (unused)
   7  Failed to execute --exec command
 
 Examples:
+  gronx https://api.github.com/zen
   gronx /tmp/apiresponse.json
   cat /tmp/apiresponse.json | gronx
   gronx /tmp/apiresponse.json | grep company | gronx --ungron
   gronx --json /tmp/apiresponse.json | grep likes | gronx --json --ungron
+  gronx https://api.github.com/users/GabrielMatozo -p .login
   gronx /tmp/apiresponse.json --values
   gronx /tmp/apiresponse.json --exec 'notify-send'";
 
@@ -79,7 +83,19 @@ pub struct Cli {
     #[arg(short = 'e', long = "exec", value_name = "CMD")]
     pub exec: Option<String>,
 
-    /// JSON file to read from, or '-' for stdin (default)
+    /// Select only the subtree at PATH (e.g. .user.name, .items[0].id, .. )
+    #[arg(short = 'p', long = "path", value_name = "PATH")]
+    pub path: Option<String>,
+
+    /// Keep only values containing the fixed string FIXED
+    #[arg(short = 'F', long = "filter", value_name = "FIXED")]
+    pub filter: Option<String>,
+
+    /// Keep only values matching the regular expression REGEX
+    #[arg(short = 'E', long = "regex", value_name = "REGEX")]
+    pub regex: Option<String>,
+
+    /// JSON file to read from, '-' for stdin (default), or a http(s) URL
     #[arg(value_name = "FILE")]
     pub input: Option<String>,
 }
@@ -120,8 +136,14 @@ fn open_reader(path: Option<&str>) -> Result<Box<dyn BufRead>, GronxError> {
     }
 }
 
-/// Reads the whole input from a file argument or from stdin (`-` or absent).
+/// Reads the whole input from a file argument, a URL, or from stdin (`-` or
+/// absent). URLs are fetched over HTTP(S) via [`fetch::fetch_url`].
 fn read_input(path: Option<&str>) -> Result<String, GronxError> {
+    if let Some(p) = path {
+        if fetch::is_url(p) {
+            return fetch::fetch_url(p);
+        }
+    }
     let mut buf = match path {
         Some(path) if path != "-" => {
             let mut file = File::open(path).map_err(|e| {
@@ -265,6 +287,21 @@ fn report_error(e: &GronxError) -> i32 {
     e.code as i32
 }
 
+/// Decides whether a raw value (from `--values`) is kept by the filter.
+///
+/// Path queries cannot be applied to a bare value (the path is already
+/// discarded), so a `-p`/`--path` filter keeps everything here; only the
+/// fixed-string and regex value filters apply.
+fn value_kept(filter: &Filter, value: &str) -> bool {
+    if filter.is_empty() {
+        return true;
+    }
+    if filter.path_is_set() {
+        return false;
+    }
+    filter.value_matches(value)
+}
+
 /// Runs the CLI and returns the process exit code.
 pub fn run() -> i32 {
     let cli = Cli::parse();
@@ -293,8 +330,22 @@ pub fn run() -> i32 {
             Ok(r) => r,
             Err(e) => return report_error(&e),
         };
+        let filter = match Filter::try_new(
+            cli.path.as_deref(),
+            cli.filter.as_deref(),
+            cli.regex.as_deref(),
+        ) {
+            Ok(f) => f,
+            Err(e) => return report_error(&e),
+        };
         return run_streaming(cli.exec.as_deref(), false, |emit| {
-            gron_values_reader(&mut reader, emit)
+            gron_values_reader(&mut reader, |value| {
+                if value_kept(&filter, &value) {
+                    emit(value)
+                } else {
+                    Ok(())
+                }
+            })
         });
     }
 
@@ -308,12 +359,21 @@ pub fn run() -> i32 {
         });
     }
 
+    let filter = match Filter::try_new(
+        cli.path.as_deref(),
+        cli.filter.as_deref(),
+        cli.regex.as_deref(),
+    ) {
+        Ok(f) => f,
+        Err(e) => return report_error(&e),
+    };
+
     let input = match read_input(cli.input.as_deref()) {
         Ok(input) => input,
         Err(e) => return report_error(&e),
     };
 
-    match gron(&input, &cfg) {
+    match gron_with_filter(&input, &cfg, &filter) {
         Ok(lines) => write_output(&lines, cli.exec.as_deref()),
         Err(e) => report_error(&e),
     }
@@ -334,6 +394,9 @@ mod tests {
             json: false,
             no_sort: false,
             exec: None,
+            path: None,
+            filter: None,
+            regex: None,
             input: None,
         }
     }

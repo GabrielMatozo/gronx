@@ -1109,3 +1109,107 @@ fn given_values_with_invalid_literal_when_run_then_exits_code_5() {
     assert_eq!(output.status.code(), Some(5));
     assert!(stderr_text(&output).contains("failed to parse"));
 }
+
+// ---------------------------------------------------------------------------
+// Scenario: -p / --path selects a subtree
+// ---------------------------------------------------------------------------
+
+#[test]
+fn given_path_flag_when_gronned_then_selects_subtree() {
+    let output = run_with_stdin(
+        &["-p", ".user"],
+        r#"{"user":{"name":"Ada","age":36},"other":1}"#,
+    );
+
+    assert!(output.status.success(), "stderr: {}", stderr_text(&output));
+    assert_eq!(
+        stdout_lines(&output),
+        [
+            "json.user = {};",
+            "json.user.age = 36;",
+            "json.user.name = \"Ada\";",
+        ]
+    );
+}
+
+#[test]
+fn given_path_with_array_index_when_gronned_then_selects_element() {
+    let output = run_with_stdin(&["--path", ".items[0]"], r#"{"items":[{"id":1},{"id":2}]}"#);
+
+    assert!(output.status.success(), "stderr: {}", stderr_text(&output));
+    assert_eq!(
+        stdout_lines(&output),
+        ["json.items[0] = {};", "json.items[0].id = 1;"]
+    );
+}
+
+#[test]
+fn given_path_not_found_when_gronned_then_emits_nothing() {
+    let output = run_with_stdin(&["-p", ".missing"], r#"{"a":1}"#);
+
+    assert!(output.status.success());
+    assert!(stdout_lines(&output).is_empty());
+}
+
+#[test]
+fn given_invalid_path_when_gronned_then_exits_nonzero() {
+    let output = run_with_stdin(&["-p", "[unclosed"], r#"{"a":1}"#);
+
+    assert!(!output.status.success());
+    assert!(stderr_text(&output).contains("path query"));
+}
+
+// ---------------------------------------------------------------------------
+// Scenario: -F fixed string filter
+// ---------------------------------------------------------------------------
+
+#[test]
+fn given_fixed_filter_when_gronned_then_keeps_matching_values() {
+    let output = run_with_stdin(
+        &["-F", "ada"],
+        r#"{"name":"Ada","email":"ada@example.com","role":"admin"}"#,
+    );
+
+    assert!(output.status.success(), "stderr: {}", stderr_text(&output));
+    // case-sensitive fixed-string match: only "ada@example.com" contains "ada"
+    assert_eq!(stdout_lines(&output), ["json.email = \"ada@example.com\";"]);
+}
+
+// ---------------------------------------------------------------------------
+// Scenario: -E regex filter
+// ---------------------------------------------------------------------------
+
+#[test]
+fn given_regex_filter_when_gronned_then_keeps_matching_values() {
+    let output = run_with_stdin(&["-E", r"^\d+$"], r#"{"a":123,"b":"x1","c":456}"#);
+
+    assert!(output.status.success(), "stderr: {}", stderr_text(&output));
+    let lines = stdout_lines(&output);
+    assert!(lines.iter().any(|l| l.contains("123")));
+    assert!(lines.iter().any(|l| l.contains("456")));
+    assert!(!lines.iter().any(|l| l.contains("x1")));
+}
+
+#[test]
+fn given_invalid_regex_when_gronned_then_exits_nonzero() {
+    let output = run_with_stdin(&["-E", "(["], r#"{"a":1}"#);
+
+    assert!(!output.status.success());
+    assert!(stderr_text(&output).contains("regex"));
+}
+
+// ---------------------------------------------------------------------------
+// Scenario: -p combined with -F
+// ---------------------------------------------------------------------------
+
+#[test]
+fn given_path_and_fixed_filter_when_gronned_then_applies_both() {
+    let output = run_with_stdin(
+        &["-p", ".user", "-F", "Ada"],
+        r#"{"user":{"name":"Ada"},"other":{"name":"Ada"}}"#,
+    );
+
+    assert!(output.status.success(), "stderr: {}", stderr_text(&output));
+    // path restricts to the `.user` subtree; then -F keeps matching values
+    assert_eq!(stdout_lines(&output), ["json.user.name = \"Ada\";"]);
+}

@@ -21,12 +21,15 @@ use std::io::{self, BufRead, Read};
 
 pub mod cli;
 pub mod exec;
+pub mod fetch;
+pub mod filter;
 pub mod flatten;
 pub mod identifier;
 pub mod lexer;
 pub mod token;
 pub mod ungron;
 
+pub use filter::Filter;
 pub use flatten::Statement;
 pub use token::{Token, TokenType};
 
@@ -184,6 +187,20 @@ fn render_statement(s: &Statement, color: bool) -> String {
 /// assert_eq!(out, ["json = {};", "json.a = 1;"]);
 /// ```
 pub fn gron(input: &str, cfg: &Config) -> Result<Vec<String>, GronxError> {
+    gron_with_filter(input, cfg, &Filter::default())
+}
+
+/// The `gron` action with an optional [`Filter`] (path query / value filters)
+/// applied to the flattened statements before rendering.
+///
+/// # Errors
+///
+/// Returns `GronxError` with `EXIT_FORM_STATEMENTS` on invalid JSON.
+pub fn gron_with_filter(
+    input: &str,
+    cfg: &Config,
+    filter: &Filter,
+) -> Result<Vec<String>, GronxError> {
     let value = parse_first_value(input).map_err(|e| {
         GronxError::new(
             EXIT_FORM_STATEMENTS,
@@ -203,6 +220,8 @@ pub fn gron(input: &str, cfg: &Config) -> Result<Vec<String>, GronxError> {
     if cfg.sort {
         sort_statements(&mut ss);
     }
+
+    filter.apply(&mut ss);
 
     let mut out = Vec::with_capacity(ss.len());
     for s in ss {
@@ -231,7 +250,7 @@ fn make_stream_prefix(index: usize) -> Statement {
     ]
 }
 
-fn read_line_limited<R: BufRead>(
+pub(crate) fn read_line_limited<R: BufRead>(
     reader: &mut R,
     raw: &mut Vec<u8>,
     oversize_code: u32,

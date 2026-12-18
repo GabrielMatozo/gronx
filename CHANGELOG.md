@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
+### Added
+- **URL input:** `gronx https://api.example.com/data.json` fetches a JSON
+  document over HTTP(S) directly (mirrors `gron`/`fastgron`). Uses `ureq`
+  (blocking, rustls TLS); the response body is read with the same bounded 1 MiB
+  per-line limit as files/stdin, so oversized or hostile responses fail with
+  exit code 4 (`EXIT_FETCH_URL`) instead of exhausting memory.
+- **Path queries (`-p`/`--path PATH`):** keep only the subtree at `PATH`
+  (e.g. `.user.name`, `.items[0].id`, `..` for any depth). Paired with
+  `--ungron` it extracts a JSON slice. *(gronx extension)*
+- **Built-in filtering (`-F FIXED` / `-E REGEX`):** keep only statements whose
+  value contains a fixed string or matches a regular expression, applied after
+  flattening and before output. *(gronx extension)*
+- New `filter` and `fetch` library modules and `gron_with_filter` API; new
+  `Filter` type re-exported from the crate root.
+
+### Changed
+- **Dependencies:** added `ureq` (HTTP, TLS via rustls/ring) and `regex`
+  (for `-E`). This grows the stripped release binary from ~881 KiB to ~4.1 MiB;
+  the TLS stack (`ring`) needs a C cross-compiler to build for the musl release
+  target (`musl-gcc`).
+- **README / CLI help:** documented URL input, `-p`/`-F`/`-E`, and the now-used
+  exit code 4 (URL fetch).
+
+### Fixed
+- None (no behavior regressions vs 0.2.1).
+
 ## [0.2.1] - 2026-12-17
 
 ### Fixed

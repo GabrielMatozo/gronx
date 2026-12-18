@@ -26,7 +26,7 @@
   <a href="#contributing">Contributing</a>
 </p>
 
-`gronx` is a fast, dependency-light Rust port of
+`gronx` is a fast, safe Rust port of
 [`gron`](https://github.com/tomnomnom/gron) (14.5k★). It flattens a JSON
 document into discrete, line-oriented assignments — so you can `grep` it,
 slice it with `sed`/`awk`, and pipe it into your normal Unix toolbox. Then
@@ -54,11 +54,11 @@ $ echo '{"user":{"name":"Ada","likes":["code","math"]}}' | gronx | grep likes | 
 }
 ```
 
-> **Why gronx?** 100% safe Rust (`#![forbid(unsafe_code)]`), ~881 KiB stripped
-> static binary, zero runtime. Deterministic natural sort (`json[2]` before
-> `json[10]`) or document order (`-n`/`--no-sort`). True incremental `--stream`
-> (works live with `tail -f`), linear-memory `O(N)` `--ungron`, `--exec CMD`,
-> and hard robustness limits so hostile JSON fails cleanly instead of crashing.
+> **Why gronx?** 100% safe Rust (`#![forbid(unsafe_code)]`), deterministic natural
+> sort (`json[2]` before `json[10]`) or document order (`-n`/`--no-sort`), true
+> incremental `--stream` (works live with `tail -f`), linear-memory `O(N)`
+> `--ungron`, `--exec CMD`, built-in path/value filters, HTTP(S) URL input, and
+> hard robustness limits so hostile JSON fails cleanly instead of crashing.
 
 ---
 
@@ -160,6 +160,14 @@ Linux (musl), macOS, and Windows via GitHub Releases.
 
 - ⚡ **Greppable JSON** — every value becomes a `path = value;` line with the
   absolute path, so `grep`, `sed`, `awk`, and `cut` just work.
+- 🌐 **URL input** — `gronx https://api.example.com/data.json` fetches and
+  flattens a JSON document over HTTP(S) directly (like `gron`/`fastgron`).
+- 🎯 **`-p`/`--path PATH`** — select only the subtree at `PATH`
+  (`.user.name`, `.items[0].id`, `..` for any depth), then feed it to
+  `--ungron` to extract a JSON slice. *(gronx extension)*
+- 🔍 **Built-in filtering** — `-F "text"` keeps only values containing a fixed
+  string; `-E "regex"` keeps only values matching a regular expression.
+  *(gronx extension)*
 - 🔄 **`--ungron`** — rebuild JSON incrementally in linear `O(N)` memory from a
   (possibly filtered) set of lines. Array gaps are padded with `null`.
 - 🏷 **`--values`** — stream and print only the raw scalar values, unquoted and
@@ -191,12 +199,20 @@ Linux (musl), macOS, and Windows via GitHub Releases.
 # From a file
 $ gronx data.json
 
+# From a URL (fetches over HTTP(S))
+$ gronx https://api.example.com/data.json
+
 # From stdin (explicit or implicit)
 $ cat data.json | gronx
 $ gronx - < data.json
 
-# Preserve document order
-$ gronx --no-sort data.json
+# Select only a subtree, then extract it as JSON
+$ gronx data.json -p .user.name
+$ gronx data.json -p .items[0].id --ungron
+
+# Keep only values matching a fixed string or a regex
+$ gronx data.json -F "Error"
+$ gronx data.json -E '^[0-9]+$'
 
 # Run a command per line
 $ gronx data.json --exec 'echo LINE:'
@@ -213,6 +229,9 @@ $ gronx data.json --exec 'echo LINE:'
 | `-s`  | `--stream`    | Treat each input line as a separate JSON object (`json[0]…`)    |
 | `-j`  | `--json`      | Emit/consume the JSON-stream representation                     |
 | `-n`  | `--no-sort`   | Preserve JSON document order (faster, no sort)  *(extension)*   |
+| `-p`  | `--path PATH` | Select only the subtree at `PATH` (.user, .items[0], ..) *(extension)* |
+| `-F`  | `--filter FIXED` | Keep only values containing `FIXED` *(extension)*            |
+| `-E`  | `--regex REGEX`  | Keep only values matching `REGEX` *(extension)*               |
 | `-e`  | `--exec CMD`  | Run `CMD` for each line, appending the line as arg  *(extension)*|
 | `-h`  | `--help`      | Show help                                                       |
 | `-V`  | `--version`   | Print version                                                   |
@@ -225,17 +244,17 @@ $ gronx data.json --exec 'echo LINE:'
 | 1    | Failed to open file          |
 | 2    | Failed to read input / write output / oversized line |
 | 3    | Failed to form statements (invalid JSON) |
+| 4    | Failed to fetch URL          |
 | 5    | Failed to parse statements (malformed/invalid input, robustness limits) |
 | 7    | `--exec` command failed      |
 
-*(Codes 4 and 6 are reserved to match the original gron's numbering; see
-the compatibility table.)*
+*(Code 6 is reserved to match the original gron's numbering.)*
 
 ---
 
 ## Benchmarks
 
-Stripped release binary size (`x86_64` Linux, LTO + `codegen-units = 1` + `strip = true`): **881 KiB** (`902,048` bytes).
+Stripped release binary size (`x86_64` Linux, LTO + `codegen-units = 1` + `strip = true`): **~4.1 MiB** with URL input. Adding HTTP(S) support (`ureq` + `rustls`/`ring`) grew the binary from ~881 KiB (v0.2.1) to ~4.1 MiB, matching the cost the Go `gron` pays for `crypto/tls`.
 
 Median of 3 runs on Linux (12-thread CPU) flattening and ungronning flat JSON arrays:
 
@@ -258,8 +277,8 @@ $ gronx --ungron /tmp/1m.gron > /dev/null
 
 ### How `gronx` compares
 
-- **vs [`gron`](https://github.com/tomnomnom/gron) (Go):** drop-in compatible flags and output, adds `-n`/`--no-sort` (deterministic document order instead of Go's randomized map iteration) and `--exec`, uses safe depth guards instead of crashing on deep ungron inputs (~900 levels), and ships as an embeddable Rust library crate.
-- **vs [`fastgron`](https://github.com/adamritter/fastgron) (C++/SIMD):** `fastgron` targets raw SIMD throughput; `gronx` focuses on **100% safe Rust (`#![forbid(unsafe_code)]`)**, zero runtime/C++ dependencies, true incremental `--stream`, `cargo install` / `crates.io` library integration, and strict adversarial limits.
+- **vs [`gron`](https://github.com/tomnomnom/gron) (Go):** drop-in compatible flags and output, adds `-n`/`--no-sort` (deterministic document order instead of Go's randomized map iteration), `--exec`, URL input, and built-in path/value filters, uses safe depth guards instead of crashing on deep ungron inputs (~900 levels), and ships as an embeddable Rust library crate.
+- **vs [`fastgron`](https://github.com/adamritter/fastgron) (C++/SIMD):** `fastgron` targets raw SIMD throughput; `gronx` focuses on **100% safe Rust (`#![forbid(unsafe_code)]`)**, true incremental `--stream`, `cargo install` / `crates.io` library integration, and strict adversarial limits. `gronx` now matches `fastgron`'s `-p` path selection and `-F` value filtering.
 
 ---
 
@@ -279,9 +298,11 @@ $ gronx --ungron /tmp/1m.gron > /dev/null
 | `--exec` / `-e`           | ❌ | ✅ | **gronx extension** |
 | Flatten JSON parse depth  | ✅ (~10000) | ⚠️ (128) | serde_json caps nesting at 128; deeper → clean error, no crash |
 | Ungron nesting depth      | ⚠️ (crashes ~900) | ✅ (512, clean) | gronx errors cleanly past 512 |
-| URL / HTTP input          | ✅ | ❌ | Use `curl … | gronx` |
-| `--insecure` / `-k`       | ✅ | ❌ | N/A (no URL support) |
+| URL / HTTP input          | ✅ | ✅ | `gronx https://…`; body bounded to the 1 MiB line limit |
+| `--insecure` / `-k`       | ✅ | ❌ | N/A (gronx verifies TLS certs) |
 | `--proxy` / `--noproxy`   | ✅ | ❌ | N/A |
+| `-p` / path selection     | ❌ | ✅ | **gronx extension**: subtree filter + `--ungron` slice |
+| `-F` / `-E` value filter  | ❌ | ✅ | **gronx extension**: fixed string / regex value filter |
 
 ---
 
@@ -298,9 +319,10 @@ limits and reports violations as **clean errors with exit code 5** (or exit code
 - **Max array index: 1,000,000.** A statement like `json[100000000] = "x";`
   would try to allocate ~1.6 GB; it is rejected immediately. Indexes that
   overflow `usize` are also rejected cleanly.
-- **Max line length (stream / ungron / values): 1 MiB (`MAX_LINE_BYTES`).**
+- **Max line length (stream / ungron / values / URL fetch): 1 MiB (`MAX_LINE_BYTES`).**
   Single lines larger than 1 MiB are bounded at read time and fail cleanly
-  without buffering unbounded stdin in RAM.
+  without buffering unbounded stdin/RAM. The HTTP response body is read through
+  the same bounded reader, so oversized responses fail with exit code 4.
 - **Linear `O(N)` `--ungron` reconstruction.** Statements fold directly into
   one in-place JSON tree (`UngronBuilder`), so reconstructing 1,000,000 array
   elements uses ~107 MiB peak RSS instead of quadratic intermediate clones.

@@ -1,9 +1,9 @@
 [package]
 name = "gronx"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.85"
-description = "A Rust port of gron: flatten JSON (from a file or stdin) into greppable assignments and rebuild it with --ungron"
+description = "A Rust port of gron: flatten JSON (from a file, stdin, or URL) into greppable assignments and rebuild it with --ungron"
 license = "MIT"
 authors = ["GabrielMatozo"]
 readme = "README.md"
@@ -16,6 +16,8 @@ exclude = [".github/", "assets/"]
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 clap = { version = "4", features = ["derive"] }
+ureq = { version = "2", default-features = false, features = ["tls"] }
+regex = "1"
 
 [profile.release]
 lto = true
