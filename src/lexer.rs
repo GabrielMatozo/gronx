@@ -262,7 +262,7 @@ impl<'a> Lexer<'a> {
         self.accept("[");
         self.emit(TokenType::LBrace);
         let p = self.peek();
-        if p.is_numeric() {
+        if p.is_ascii_digit() {
             LexState::NumericKey
         } else if p == '"' {
             LexState::QuotedKey
@@ -276,7 +276,7 @@ impl<'a> Lexer<'a> {
     fn lex_numeric_key(&mut self) -> LexState {
         self.accept("["); // quirk kept from the original (a no-op here)
         self.ignore();
-        self.accept_run_func(char::is_numeric);
+        self.accept_run_func(|c| c.is_ascii_digit());
         self.emit(TokenType::NumericKey);
         if self.accept("]") {
             self.emit(TokenType::RBrace);

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-17
+
+### Fixed
+- **MAJOR:** `ungron` null overwrite regression introduced in v0.2.0. When an array element was already defined (e.g., `json.a[0] = 1`), a subsequent `json.a[0] = null` incorrectly overwrote it with `null`. Now gron semantics are restored: `null` only fills empty array slots, never clobbers existing values. Objects keep "last wins" semantics (unchanged).
+- `gron_values_reader` now validates number tokens and rejects invalid numbers (e.g., `1x`) instead of emitting them verbatim.
+
+### Changed
+- `flatten::less` now delegates to `cmp_statements` for consistent numeric key comparison without `i64` overflow risk.
+- `read_line_limited` uses `std::mem::take` instead of `clone` to avoid unnecessary buffer allocation.
+- Lexer now uses `char::is_ascii_digit` for numeric keys, rejecting non-ASCII Unicode numerals (e.g., Arabic-Indic, fullwidth digits).
+
 ## [0.2.0] - 2026-12-16
 
 ### Added
