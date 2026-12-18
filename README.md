@@ -376,6 +376,100 @@ alias gn='gronx --no-sort'
 
 ---
 
+## Extensions & Integrations
+
+Beyond the core binary, `gronx` ships companion tooling — shell completions, a
+man page, and ready-to-use wrapper scripts — so it drops into your workflow
+with less glue code.
+
+### Shell completions
+
+Generate a completion script for any supported shell on the fly, or install a
+pre-generated one from the `completions/` directory:
+
+```console
+$ gronx --generate-completion bash | sudo tee /usr/share/bash-completion/completions/gronx
+$ gronx --generate-completion zsh | sudo tee /usr/local/share/zsh/site-functions/_gronx
+$ gronx --generate-completion fish > ~/.config/fish/completions/gronx.fish
+$ gronx --generate-completion powershell | Out-File (Join-Path $PROFILE "gronx.ps1")
+$ gronx --generate-completion elvish > ~/.config/elvish/lib/gronx.elv
+```
+
+The `--generate-completion` flag (and `--generate-man`) are available when the
+binary is built with the `completions`/`man` cargo features, which are enabled
+in the release builds and via:
+
+```console
+$ cargo install gronx --features completions,man --locked
+```
+
+To install everything for your detected shell in one step:
+
+```console
+$ ./scripts/install-shell-support.sh            # completions + man, auto-detect
+$ SHELL=zsh ./scripts/install-shell-support.sh  # a specific shell
+$ ./scripts/install-shell-support.sh --man      # man page only
+```
+
+### Man page
+
+`gronx --generate-man` emits a roff man page; install it system-wide with:
+
+```console
+$ gronx --generate-man | sudo tee /usr/share/man/man1/gronx.1
+$ sudo mandb && man gronx
+```
+
+Or via the install script (`./scripts/install-shell-support.sh --man`), which
+writes to `$XDG_DATA_HOME/man/man1/gronx.1` for non-root users.
+
+### Wrapper scripts
+
+`scripts/` contains small, dependency-light wrappers that compose `gronx` with
+common Unix tools (`jq`, `python3`, `diff`). Copy them into your `PATH`
+(e.g. `~/.local/bin`) or run them in place; every one has `--help`.
+
+| Script | Purpose | Uses |
+|--------|---------|------|
+| `gronx-to-csv` | flatten JSON into CSV rows | `gronx -u` + `jq` |
+| `gronx-to-yaml` | convert JSON into YAML | `gronx` + `jq @yaml` or `python3 yaml` |
+| `gronx-to-toml` | convert JSON into TOML | `gronx` + `python3` (stdlib) |
+| `gronx-diff` | semantic diff of two JSON documents | `gronx` + `diff -u` |
+| `gronx-validate` | validate JSON syntax / JSON Schema | `gronx` + `jq`/`check-jsonschema` |
+| `gronx-jq` | pipe `gronx` lines into `jq`, keeping paths | `jq` |
+
+Examples:
+
+```console
+# CSV
+$ cat data.json | gronx-to-csv
+
+# YAML
+$ cat data.json | gronx-to-yaml
+$ cat data.json | gronx-to-yaml -p    # pretty, multi-line
+
+# TOML
+$ cat data.json | gronx-to-toml
+
+# Semantic diff (same keys/values => no output, exit 0)
+$ gronx-diff v1.json v2.json
+$ diff -u <(gronx v1.json) <(gronx v2.json)
+
+# Validate JSON syntax
+$ gronx-validate data.json
+# Validate against a JSON Schema (needs check-jsonschema)
+$ gronx-validate --schema schema.json data.json
+
+# Grep across flattened paths, then run jq on the values
+$ gronx data.json | grep '.age' | gronx-jq 'select(.value > 18)'
+```
+
+> The wrapper scripts are intentionally standalone (bash + `jq`/`python3`), so
+> they stay tiny and work with any `gronx` install — they are not compiled into
+> the main binary, which keeps the default build at ~900 KiB.
+
+---
+
 ## Contributing
 
 Contributions are welcome! 🎉 See

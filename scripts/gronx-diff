@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# gronx-diff — semantic diff of two JSON documents using gronx's flat form.
+#
+# Flattens both inputs and diffs them line-by-line. Stable for gron's canonical
+# greppable format, so it only reports true structural/value differences
+# (not key order). `-n`/`--no-sort` is NOT passed here so output is sorted.
+#
+# Usage:
+#   gronx-diff file-a.json file-b.json
+#   cat a.json | gronx-diff - b.json
+#   gronx-diff <(curl -s https://a) <(curl -s https://b)
+#
+# Options:
+#   -h, --help   show this help and exit
+#
+# Exit: 0 identical, 1 different, 2+ on gronx/diff error.
+set -euo pipefail
+
+usage() {
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    exit "${1:-0}"
+}
+
+case "${1:-}" in
+    -h|--help) usage 0 ;;
+esac
+
+[ "$#" -eq 2 ] || { echo "gronx-diff: need exactly two JSON inputs (use '-' for stdin)" >&2; usage 1; }
+
+# Flatten each side to a temp file; diff them. Preserve gronx exit codes on error.
+a="$(mktemp)"
+b="$(mktemp)"
+trap 'rm -f "$a" "$b"' EXIT
+
+if [ "$1" = "-" ]; then
+    gronx - <&0 >"$a" || { echo "gronx-diff: failed to flatten stdin" >&2; exit 2; }
+else
+    gronx "$1" >"$a" || { echo "gronx-diff: failed to flatten '$1'" >&2; exit 2; }
+fi
+
+if [ "$2" = "-" ]; then
+    gronx - >"$b" || { echo "gronx-diff: failed to flatten stdin" >&2; exit 2; }
+else
+    gronx "$2" >"$b" || { echo "gronx-diff: failed to flatten '$2'" >&2; exit 2; }
+fi
+
+diff -u "$a" "$b"

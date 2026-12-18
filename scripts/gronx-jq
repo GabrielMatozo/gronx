@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# gronx-jq — pipe gronx output into jq while preserving the flattened paths.
+#
+# `gronx` turns JSON into `path = value;` assignments; this wrapper lets you
+# feed those lines straight into `jq` for filtering/transforming *values*
+# while keeping the absolute `path` column intact. It is a jq-friendly
+# companion: `gronx file.json | gronx-jq 'select(.value > 5)'`.
+#
+# Each gronx line becomes a JSON object on jq's stdin:
+#   {"path":"json.user.age","value":42}
+# so you can use `.path`, `.value`, `select`, `map`, etc. With no filter the
+# objects are pretty-printed; pass any jq program as the first argument.
+#
+# Usage:
+#   gronx file.json | gronx-jq
+#   gronx file.json | gronx-jq 'select(.value | type == "number")'
+#   gronx file.json | gronx-jq -r '.path + "=" + (.value|tostring)'
+#
+# Options:
+#   -h, --help   show this help and exit
+#   Remaining args are passed through to jq verbatim.
+#
+# Requires: gronx, jq, and awk. Exit codes: jq's own.
+set -euo pipefail
+
+usage() {
+    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+    exit "${1:-0}"
+}
+
+for dep in gronx jq awk; do
+    if ! command -v "$dep" >/dev/null 2>&1; then
+        echo "gronx-jq: $dep not found" >&2
+        exit 1
+    fi
+done
+
+case "${1:-}" in
+    -h|--help) usage 0 ;;
+esac
+
+# Read gronx assignments from stdin; forward every CLI arg to jq.
+# Split each `path = value;` line into two fields. Values are the raw JSON
+# fragment after " = " with the trailing ";" stripped; paths are JSON-escaped.
+awk -F' = ' '
+    {
+        path = $1
+        value = $2
+        sub(/;[\r ]*$/, "", value)
+        gsub(/\\/, "\\\\", path)
+        gsub(/"/, "\\\"", path)
+        printf "{\"path\":\"%s\",\"value\":%s}\n", path, value
+    }
+' | jq "${@:-.}"

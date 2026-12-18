@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-17
+
+### Added
+- **Shell completions:** `--generate-completion <shell>` (bash, zsh, fish,
+  powershell, elvish) generates a completion script at runtime, behind the
+  `completions` cargo feature. Pre-generated scripts are shipped in
+  `completions/`.
+- **Man page:** `--generate-man` emits a roff man page behind the `man` cargo
+  feature; `scripts/install-shell-support.sh --man` installs it to the correct
+  man dir.
+- **Wrapper scripts** in `scripts/` (standalone, not compiled into the binary):
+  - `gronx-to-csv` — flatten JSON into CSV rows.
+  - `gronx-to-yaml` — convert JSON into YAML (jq `@yaml` or python3 `yaml`).
+  - `gronx-to-toml` — convert JSON into TOML (python3, no external deps).
+  - `gronx-diff` — semantic diff of two JSON documents via `diff -u`.
+  - `gronx-validate` — validate JSON syntax or a JSON Schema.
+  - `gronx-jq` — pipe `gronx` lines into `jq`, keeping the absolute path.
+  - `scripts/install-shell-support.sh` — install completions and the man page.
+
+### Changed
+- **README:** new "Extensions & Integrations" section documenting completions,
+  the man page, and every wrapper script.
+- **Default binary size:** unchanged (~900 KiB); completions/man/wrappers live
+  in separate files, not compiled into the binary.
+
+### Fixed
+- None (no behavior regressions vs 0.3.0).
+
 ## [0.3.0] - 2026-12-17
 
 ### Added

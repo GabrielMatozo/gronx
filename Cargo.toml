@@ -1,6 +1,6 @@
 [package]
 name = "gronx"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 rust-version = "1.85"
 description = "A Rust port of gron: flatten JSON (from a file, stdin, or URL) into greppable assignments and rebuild it with --ungron"
@@ -15,7 +15,9 @@ exclude = [".github/", "assets/"]
 
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
+clap_complete = { version = "4", optional = true }
+clap_mangen = { version = "0.2", optional = true }
 regex = { version = "1", optional = true }
 ureq = { version = "2", default-features = false, features = ["tls"], optional = true }
 
@@ -24,6 +26,8 @@ default = []
 url = ["dep:ureq"]
 regex = ["dep:regex"]
 filter = ["dep:regex"]
+completions = ["dep:clap_complete"]
+man = ["dep:clap_mangen"]
 
 [profile.release]
 lto = true

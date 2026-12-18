@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# gronx-to-toml — convert JSON into TOML using gronx + python3.
+#
+# Reconstructs the JSON with `gronx -u` and writes it as TOML. Python's
+# stdlib `tomllib` can only read TOML, so output is produced by a small
+# serializer that mirrors TOML 1.0.0 tables, arrays-of-tables, and inline
+# tables. Returns a clear error for values TOML cannot represent (e.g. keys
+# that are not bare TOML keys) — those are escaped where possible.
+#
+# Usage:
+#   cat data.json | gronx-to-toml
+#   gronx-to-toml file.json
+#   gronx-to-toml https://api.example.com/data.json
+#
+# Options:
+#   -h, --help    show this help and exit
+#
+# Requires: gronx and python3 (>= 3.7) on PATH.
+# Exit codes: 1 missing deps; 3 input is not a TOML-representable JSON object.
+set -euo pipefail
+
+usage() {
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+    exit "${1:-0}"
+}
+
+for dep in gronx python3; do
+    if ! command -v "$dep" >/dev/null 2>&1; then
+        echo "gronx-to-toml: $dep not found" >&2
+        exit 1
+    fi
+done
+
+case "${1:-}" in
+    -h|--help) usage 0 ;;
+esac
+
+gronx "$@" | gronx -u | python3 -c '
+import json, sys
+
+def bare(key):
+    # TOML bare keys: [A-Za-z0-9_-]+ — anything else needs quoting.
+    if key and all(c.isalnum() or c in "-_" for c in key):
+        return key
+    return json.dumps(key)  # json.dumps yields a valid TOML basic string
+
+def dump(d, prefix="", out=sys.stdout):
+    # Separate scalar (or inline) entries from sub-tables, preserving order.
+    scalars, tables = [], []
+    for k, v in d.items():
+        if isinstance(v, dict) and v:
+            tables.append((k, v))
+        elif isinstance(v, list) and any(isinstance(i, dict) and i for i in v):
+            tables.append((k, v))
+        else:
+            scalars.append((k, v))
+    for k, v in scalars:
+        out.write("%s%s = %s\n" % (prefix, bare(k), value(v)))
+    if scalars and tables:
+        out.write("\n")
+    for k, v in tables:
+        if isinstance(v, list):
+            for item in v:
+                out.write("\n[[%s%s]]\n" % (prefix, bare(k)))
+                dump(item, prefix="", out=out)
+        else:
+            out.write("\n[%s%s]\n" % (prefix, bare(k)))
+            dump(v, prefix="", out=out)
+
+def value(v):
+    if v is None:
+        return ""          # no explicit null in TOML 1.0; empty string
+    if v is True:
+        return "true"
+    if v is False:
+        return "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, str):
+        return json.dumps(v)
+    if isinstance(v, list):
+        if any(isinstance(i, dict) and i for i in v):
+            raise ValueError("array of tables must be a direct child")
+        return "[" + ", ".join(value(i) for i in v) + "]"
+    if isinstance(v, dict):
+        # inline table
+        inner = ", ".join("%s = %s" % (bare(k), value(x)) for k, x in v.items())
+        return "{ " + inner + " }"
+    raise ValueError("unsupported type: %r" % type(v))
+
+data = json.load(sys.stdin)
+if not isinstance(data, dict):
+    sys.stderr.write("gronx-to-toml: top-level JSON must be an object\n")
+    sys.exit(3)
+try:
+    dump(data)
+except (ValueError, TypeError) as e:
+    sys.stderr.write("gronx-to-toml: %s\n" % e)
+    sys.exit(3)
+'

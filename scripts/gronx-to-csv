@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# gronx-to-csv — flatten JSON into CSV rows using gronx + jq.
+#
+# Each JSON object (or array element) becomes one CSV row. Column order is
+# taken from the first object seen, so output is deterministic for uniform
+# records.
+#
+# Usage:
+#   cat data.json | gronx-to-csv
+#   gronx-to-csv file.json
+#   gronx-to-csv https://api.github.com/repos/GabrielMatozo/gronx
+#
+# Options:
+#   -h, --help     show this help and exit
+#   -a, --array    input is a JSON array of objects (one row per element)
+#
+# Requires: gronx and jq (both on PATH). Exit 1 on missing deps.
+set -euo pipefail
+
+usage() {
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    exit "${1:-0}"
+}
+
+if ! command -v gronx >/dev/null 2>&1; then
+    echo "gronx-to-csv: gronx not found (install: cargo install gronx --locked)" >&2
+    exit 1
+fi
+if ! command -v jq >/dev/null 2>&1; then
+    echo "gronx-to-csv: jq not found (install jq)" >&2
+    exit 1
+fi
+
+array=0
+case "${1:-}" in
+    -h|--help) usage 0 ;;
+    -a|--array) array=1; shift ;;
+esac
+
+# Reconstruct JSON with gronx -u, then let jq walk the tree and emit rows.
+# -a -> unwrap top-level array into records; otherwise treat input as one record.
+if [ "$array" -eq 1 ]; then
+    gronx -u "$@" | jq -r '.[] | to_entries | map(.key) as $h | . as $e | ($h | @tsv), ($e | map(.value) | @tsv)'
+else
+    gronx -u "$@" | jq -r 'to_entries | map(.key) as $h | . as $e | ($h | @tsv), ($e | map(.value) | @tsv)'
+fi

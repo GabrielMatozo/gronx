@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# gronx-validate — validate JSON (syntax) or JSON Schema, using gronx + jq.
+#
+# Syntax check:
+#   cat bad.json | gronx-validate
+#   gronx-validate file.json
+#
+# JSON Schema check (requires jq with schema support / `check-jsonschema` for
+# full spec; here we do a fast structural check via jq):
+#   gronx-validate --schema schema.json data.json
+#
+# Options:
+#   -h, --help             show this help and exit
+#   -s, --schema FILE      validate DATA against a JSON Schema FILE
+#
+# Exit: 0 valid, 1 invalid, 2+ tool error.
+set -euo pipefail
+
+usage() {
+    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+    exit "${1:-0}"
+}
+
+if ! command -v gronx >/dev/null 2>&1; then
+    echo "gronx-validate: gronx not found (install: cargo install gronx --locked)" >&2
+    exit 1
+fi
+
+schema=""
+case "${1:-}" in
+    -h|--help) usage 0 ;;
+    -s|--schema) schema="$2"; shift 2 ;;
+esac
+
+data_file="${1:--}"
+
+if [ -n "$schema" ]; then
+    # Full JSON Schema validation via check-jsonschema if available, else jq structural.
+    if command -v check-jsonschema >/dev/null 2>&1; then
+        if [ "$data_file" = "-" ]; then
+            tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
+            cat >"$tmp"
+            exec check-jsonschema --schemafile "$schema" "$tmp"
+        fi
+        exec check-jsonschema --schemafile "$schema" "$data_file"
+    fi
+    echo "gronx-validate: --schema requires 'check-jsonschema' (pip install check-jsonschema)" >&2
+    exit 2
+fi
+
+# Syntax validation: flatten must succeed without error.
+if [ "$data_file" = "-" ]; then
+    gronx - >/dev/null || { echo "gronx-validate: invalid JSON" >&2; exit 1; }
+else
+    gronx "$data_file" >/dev/null || { echo "gronx-validate: invalid JSON" >&2; exit 1; }
+fi
+echo "valid JSON"

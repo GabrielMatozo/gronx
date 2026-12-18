@@ -1,9 +1,14 @@
 //! CLI definition and entry-point logic for the gronx binary.
 //!
-//! Flags and spellings mirror the original gron, plus two gronx extensions:
-//! `-n` as a short alias for `--no-sort` and `-e`/`--exec <CMD>`.
+//! Flags and spellings mirror the original gron, plus gronx extensions:
+//! `-n` as a short alias for `--no-sort`, `-e`/`--exec <CMD>`,
+//! `--generate-completion`, `--generate-man`.
 
+#[cfg(any(feature = "completions", feature = "man"))]
+use clap::CommandFactory;
 use clap::Parser;
+#[cfg(feature = "completions")]
+use clap_complete::{generate, shells::Shell};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, IsTerminal, Read, Write};
 
@@ -95,6 +100,16 @@ pub struct Cli {
     /// Keep only values matching the regular expression REGEX
     #[arg(short = 'E', long = "regex", value_name = "REGEX")]
     pub regex: Option<String>,
+
+    /// Generate shell completion script
+    #[arg(long = "generate-completion", value_name = "SHELL")]
+    #[cfg(feature = "completions")]
+    pub generate_completion: Option<String>,
+
+    /// Generate man page (roff format)
+    #[arg(long = "generate-man")]
+    #[cfg(feature = "man")]
+    pub generate_man: bool,
 
     /// JSON file to read from, '-' for stdin (default), or a http(s) URL
     #[arg(value_name = "FILE")]
@@ -315,6 +330,36 @@ fn value_kept(filter: &Filter, value: &str) -> bool {
 pub fn run() -> i32 {
     let cli = Cli::parse();
 
+    #[cfg(feature = "completions")]
+    if let Some(shell) = &cli.generate_completion {
+        let shell = match shell.as_str() {
+            "bash" => Shell::Bash,
+            "zsh" => Shell::Zsh,
+            "fish" => Shell::Fish,
+            "powershell" => Shell::PowerShell,
+            "elvish" => Shell::Elvish,
+            other => {
+                eprintln!("unsupported shell: {other}");
+                return EXIT_READ_INPUT as i32;
+            }
+        };
+        let mut cmd = Cli::command();
+        let name = cmd.get_name().to_string();
+        generate(shell, &mut cmd, name, &mut io::stdout());
+        return EXIT_OK as i32;
+    }
+
+    #[cfg(feature = "man")]
+    if cli.generate_man {
+        if let Err(e) = clap_mangen::Man::new(Cli::command()).render(&mut io::stdout()) {
+            if e.kind() != io::ErrorKind::BrokenPipe {
+                eprintln!("failed to generate man page: {e}");
+                return EXIT_READ_INPUT as i32;
+            }
+        }
+        return EXIT_OK as i32;
+    }
+
     let color = cli.color_enabled();
     let cfg = Config {
         color,
@@ -406,6 +451,10 @@ mod tests {
             path: None,
             filter: None,
             regex: None,
+            #[cfg(feature = "completions")]
+            generate_completion: None,
+            #[cfg(feature = "man")]
+            generate_man: false,
             input: None,
         }
     }
