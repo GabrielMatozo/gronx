@@ -8,6 +8,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, IsTerminal, Read, Write};
 
 use crate::exec;
+#[cfg(feature = "url")]
 use crate::fetch;
 use crate::filter::Filter;
 use crate::{
@@ -140,8 +141,16 @@ fn open_reader(path: Option<&str>) -> Result<Box<dyn BufRead>, GronxError> {
 /// absent). URLs are fetched over HTTP(S) via [`fetch::fetch_url`].
 fn read_input(path: Option<&str>) -> Result<String, GronxError> {
     if let Some(p) = path {
+        #[cfg(feature = "url")]
         if fetch::is_url(p) {
             return fetch::fetch_url(p);
+        }
+        #[cfg(not(feature = "url"))]
+        if p.starts_with("http://") || p.starts_with("https://") {
+            return Err(GronxError::new(
+                EXIT_READ_INPUT,
+                "URL input requires URL support (compile with --features url)",
+            ));
         }
     }
     let mut buf = match path {

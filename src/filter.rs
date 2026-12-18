@@ -8,10 +8,16 @@
 //!   segment matches any number (including zero) of path levels.
 //! - **Value filters** (`-F` fixed string, `-E` regular expression): keep only
 //!   statements whose value contains / matches the pattern.
+//!
+//! The `-E`/`--regex` filter requires the `regex` feature. Without it, only
+//! `-F`/`--filter` (fixed string) and `-p`/`--path` are available.
 
 use crate::flatten::Statement;
 use crate::token::TokenType;
 use crate::GronxError;
+
+#[cfg(feature = "regex")]
+use regex::Regex;
 
 /// One concrete path segment (a key or an array index).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,7 +184,10 @@ fn match_prefix(q: &[QuerySeg], path: &[PathSeg]) -> bool {
 pub struct Filter {
     path: Option<PathQuery>,
     fixed: Option<String>,
-    regex: Option<regex::Regex>,
+    #[cfg(feature = "regex")]
+    regex: Option<Regex>,
+    #[cfg(not(feature = "regex"))]
+    regex: Option<()>,
 }
 
 impl Filter {
@@ -203,10 +212,21 @@ impl Filter {
             None => None,
         };
         let fixed = fixed.map(str::to_string);
+        #[cfg(feature = "regex")]
         let regex = match regex {
-            Some(r) => Some(regex::Regex::new(r).map_err(|e| {
+            Some(r) => Some(Regex::new(r).map_err(|e| {
                 GronxError::new(crate::EXIT_FORM_STATEMENTS, format!("invalid regex: {e}"))
             })?),
+            None => None,
+        };
+        #[cfg(not(feature = "regex"))]
+        let regex = match regex {
+            Some(_) => {
+                return Err(GronxError::new(
+                    crate::EXIT_FORM_STATEMENTS,
+                    "regex filter requires regex support (compile with --features regex)",
+                ));
+            }
             None => None,
         };
         Ok(Filter { path, fixed, regex })
@@ -229,6 +249,7 @@ impl Filter {
                 return false;
             }
         }
+        #[cfg(feature = "regex")]
         if let Some(re) = &self.regex {
             if !re.is_match(value) {
                 return false;
@@ -254,6 +275,7 @@ impl Filter {
                 return false;
             }
         }
+        #[cfg(feature = "regex")]
         if let Some(re) = &self.regex {
             if let Some(v) = statement_value(s) {
                 if !re.is_match(v) {
@@ -358,6 +380,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "regex")]
     fn filter_regex_on_value() {
         let f = Filter::try_new(None, None, Some(r"^[0-9]+$")).unwrap();
         assert!(f.matches(&statement_from_string("json.n = 12345;")));
@@ -365,6 +388,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "regex")]
     fn invalid_regex_is_error() {
         assert!(Filter::try_new(None, None, Some("([")).is_err());
     }

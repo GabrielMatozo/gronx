@@ -1180,6 +1180,7 @@ fn given_fixed_filter_when_gronned_then_keeps_matching_values() {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[cfg(feature = "regex")]
 fn given_regex_filter_when_gronned_then_keeps_matching_values() {
     let output = run_with_stdin(&["-E", r"^\d+$"], r#"{"a":123,"b":"x1","c":456}"#);
 
@@ -1191,6 +1192,7 @@ fn given_regex_filter_when_gronned_then_keeps_matching_values() {
 }
 
 #[test]
+#[cfg(feature = "regex")]
 fn given_invalid_regex_when_gronned_then_exits_nonzero() {
     let output = run_with_stdin(&["-E", "(["], r#"{"a":1}"#);
 

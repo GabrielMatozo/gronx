@@ -4,6 +4,11 @@
 //! Uses [`ureq`](https://docs.rs/ureq), a small blocking HTTP client, with the
 //! default (rustls) TLS stack. The response body is read with the same bounded
 //! 1 MiB per-line limit used for files/stdin, so hostile responses fail cleanly.
+//!
+//! This module is only available when the `url` feature is enabled.
+//! Build with `--features url` to enable URL input support.
+
+#![cfg(feature = "url")]
 
 use std::io::BufReader;
 

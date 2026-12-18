@@ -14,23 +14,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   document over HTTP(S) directly (mirrors `gron`/`fastgron`). Uses `ureq`
   (blocking, rustls TLS); the response body is read with the same bounded 1 MiB
   per-line limit as files/stdin, so oversized or hostile responses fail with
-  exit code 4 (`EXIT_FETCH_URL`) instead of exhausting memory.
+  exit code 4 (`EXIT_FETCH_URL`) instead of exhausting memory. **Feature-gated behind `url` cargo feature** (not enabled by default).
 - **Path queries (`-p`/`--path PATH`):** keep only the subtree at `PATH`
   (e.g. `.user.name`, `.items[0].id`, `..` for any depth). Paired with
   `--ungron` it extracts a JSON slice. *(gronx extension)*
 - **Built-in filtering (`-F FIXED` / `-E REGEX`):** keep only statements whose
   value contains a fixed string or matches a regular expression, applied after
-  flattening and before output. *(gronx extension)*
+  flattening and before output. **`-E`/`--regex` is feature-gated behind `regex` cargo feature**; `-F`/`--filter` (fixed string) and `-p`/`--path` are available in the default build.
 - New `filter` and `fetch` library modules and `gron_with_filter` API; new
   `Filter` type re-exported from the crate root.
 
 ### Changed
-- **Dependencies:** added `ureq` (HTTP, TLS via rustls/ring) and `regex`
-  (for `-E`). This grows the stripped release binary from ~881 KiB to ~4.1 MiB;
-  the TLS stack (`ring`) needs a C cross-compiler to build for the musl release
-  target (`musl-gcc`).
-- **README / CLI help:** documented URL input, `-p`/`-F`/`-E`, and the now-used
-  exit code 4 (URL fetch).
+- **Dependencies:** `ureq` (HTTP, TLS via rustls/ring) and `regex` are now **optional dependencies** behind the `url` and `regex` features respectively.
+- **Default binary size:** The default build (no features) is **~900 KiB** stripped, matching the v0.2.1 size (~881 KiB) before URL support was added.
+- **Optional feature binary sizes:**
+  - `regex`: ~2.3 MiB (adds `-E`/`--regex` via `regex` crate)
+  - `url`: ~2.6 MiB (adds URL input via `ureq` + `rustls`/`ring`)
+  - `url,regex`: ~4.0 MiB (all optional features, matches pre-feature-gate v0.3.0)
+- **README / CLI help:** documented URL input, `-p`/`-F`/`-E`, feature flags, and the now-used exit code 4 (URL fetch).
+- **CI:** quality gate runs tests with both default features and `--all-features`; release workflow builds default-features binary by default, with an optional `with-url` artifact for `--features url,regex`.
 
 ### Fixed
 - None (no behavior regressions vs 0.2.1).

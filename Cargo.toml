@@ -16,8 +16,14 @@ exclude = [".github/", "assets/"]
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 clap = { version = "4", features = ["derive"] }
-ureq = { version = "2", default-features = false, features = ["tls"] }
-regex = "1"
+regex = { version = "1", optional = true }
+ureq = { version = "2", default-features = false, features = ["tls"], optional = true }
+
+[features]
+default = []
+url = ["dep:ureq"]
+regex = ["dep:regex"]
+filter = ["dep:regex"]
 
 [profile.release]
 lto = true

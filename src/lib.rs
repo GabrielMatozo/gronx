@@ -21,6 +21,7 @@ use std::io::{self, BufRead, Read};
 
 pub mod cli;
 pub mod exec;
+#[cfg(feature = "url")]
 pub mod fetch;
 pub mod filter;
 pub mod flatten;
@@ -32,6 +33,9 @@ pub mod ungron;
 pub use filter::Filter;
 pub use flatten::Statement;
 pub use token::{Token, TokenType};
+
+#[cfg(feature = "url")]
+pub use fetch::is_url;
 
 use crate::flatten::{fill, jsonify, statement_to_color_string, statement_to_string};
 

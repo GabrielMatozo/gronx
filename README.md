@@ -132,6 +132,19 @@ The binary is named `gronx`. For convenience, alias the reverse direction:
 alias ungron="gronx --ungron"
 ```
 
+### Optional features
+
+By default `gronx` builds a minimal binary (~900 KiB stripped) with **no external TLS/HTTP dependencies**. The following optional features are available:
+
+| Feature | Command | Adds |
+|---------|---------|------|
+| `url` | `cargo install gronx --features url --locked` | HTTP(S) URL input (`gronx https://...`) via `ureq` + `rustls`/`ring` (~2.6 MiB) |
+| `regex` | `cargo install gronx --features regex --locked` | `-E`/`--regex` value filter via `regex` crate (~2.3 MiB) |
+| `filter` | `cargo install gronx --features filter --locked` | Alias for `regex` (back-compat) |
+| `url,regex` | `cargo install gronx --features url,regex --locked` | All optional features (~4.0 MiB) |
+
+The default build (no features) includes `-p`/`--path` and `-F`/`--filter` (fixed string) — these have no external dependencies.
+
 <details>
 <summary>Package managers and prebuilt binaries</summary>
 
@@ -254,7 +267,16 @@ $ gronx data.json --exec 'echo LINE:'
 
 ## Benchmarks
 
-Stripped release binary size (`x86_64` Linux, LTO + `codegen-units = 1` + `strip = true`): **~4.1 MiB** with URL input. Adding HTTP(S) support (`ureq` + `rustls`/`ring`) grew the binary from ~881 KiB (v0.2.1) to ~4.1 MiB, matching the cost the Go `gron` pays for `crypto/tls`.
+Stripped release binary sizes (`x86_64` Linux, LTO + `codegen-units = 1` + `strip = true`):
+
+| Features | Binary Size | Notes |
+|----------|-------------|-------|
+| (default, none) | **~900 KiB** | Core only: path (`-p`), fixed filter (`-F`), no regex, no URL |
+| `regex` | ~2.3 MiB | Adds `-E`/`--regex` via `regex` crate |
+| `url` | ~2.6 MiB | Adds URL input via `ureq` + `rustls`/`ring` |
+| `url,regex` | ~4.0 MiB | All optional features (matches v0.3.0 pre-feature-gate) |
+
+The default build (~900 KiB) matches the v0.2.1 size (~881 KiB) before URL support was added.
 
 Median of 3 runs on Linux (12-thread CPU) flattening and ungronning flat JSON arrays:
 
