@@ -12,7 +12,11 @@ use crate::token::{quote_string, Token, TokenType};
 /// `json.city = "Leeds";`.
 pub type Statement = Vec<Token>;
 
+/// Maximum nesting depth for flattening.
+pub const MAX_DEPTH: usize = 512;
+
 /// Appends a new bare word token to a path (e.g. `json` becomes `json.foo`).
+#[must_use]
 pub fn with_bare(path: &Statement, key: &str) -> Statement {
     let mut out = path.clone();
     out.push(Token::new(".", TokenType::Dot));
@@ -21,6 +25,7 @@ pub fn with_bare(path: &Statement, key: &str) -> Statement {
 }
 
 /// Appends a new quoted key token to a path (e.g. `json` becomes `json["foo bar"]`).
+#[must_use]
 pub fn with_quoted_key(path: &Statement, key: &str) -> Statement {
     let mut out = path.clone();
     out.push(Token::new("[", TokenType::LBrace));
@@ -30,6 +35,7 @@ pub fn with_quoted_key(path: &Statement, key: &str) -> Statement {
 }
 
 /// Appends a new numeric key token to a path (e.g. `json` becomes `json[0]`).
+#[must_use]
 pub fn with_numeric_key(path: &Statement, key: usize) -> Statement {
     let mut out = path.clone();
     out.push(Token::new("[", TokenType::LBrace));
@@ -76,6 +82,18 @@ fn add_with_value(path: &Statement, value: Token) -> Statement {
 /// );
 /// ```
 pub fn fill(ss: &mut Vec<Statement>, prefix: &Statement, v: &Value) -> Result<(), String> {
+    fill_recursive(ss, prefix, v, 0)
+}
+
+fn fill_recursive(
+    ss: &mut Vec<Statement>,
+    prefix: &Statement,
+    v: &Value,
+    depth: usize,
+) -> Result<(), String> {
+    if depth > MAX_DEPTH {
+        return Err(format!("maximum flatten depth of {MAX_DEPTH} exceeded"));
+    }
     ss.push(add_with_value(
         prefix,
         crate::token::value_token_from_value(v),
@@ -85,10 +103,10 @@ pub fn fill(ss: &mut Vec<Statement>, prefix: &Statement, v: &Value) -> Result<()
             for (k, sub) in map {
                 if valid_identifier(k) {
                     let path = with_bare(prefix, k);
-                    fill(ss, &path, sub)?;
+                    fill_recursive(ss, &path, sub, depth + 1)?;
                 } else {
                     let path = with_quoted_key(prefix, k);
-                    fill(ss, &path, sub)?;
+                    fill_recursive(ss, &path, sub, depth + 1)?;
                 }
             }
         }
@@ -101,7 +119,7 @@ pub fn fill(ss: &mut Vec<Statement>, prefix: &Statement, v: &Value) -> Result<()
                     ));
                 }
                 let path = with_numeric_key(prefix, i);
-                fill(ss, &path, sub)?;
+                fill_recursive(ss, &path, sub, depth + 1)?;
             }
         }
         _ => {}
@@ -116,12 +134,18 @@ pub fn fill(ss: &mut Vec<Statement>, prefix: &Statement, v: &Value) -> Result<()
 ///   `json.a = 1` sorts before `json.a.b = 2`;
 /// - numeric keys compare as integers (`json[2]` before `json[10]`);
 /// - two numeric values compare as floats; everything else by text.
+#[must_use]
 pub fn less(a: &Statement, b: &Statement) -> bool {
     cmp_statements(a, b) == Ordering::Less
 }
 
 /// Converts an assignment statement to its JSON representation
 /// (`[path, value]`), same as the original's `jsonify`.
+///
+/// # Errors
+///
+/// Returns an error if the statement is not a valid assignment (missing `=` or `;`,
+/// or doesn't start with a bare key).
 pub fn jsonify(s: &Statement) -> Result<Statement, String> {
     if s.len() < 4
         || s[0].typ != TokenType::Bare
@@ -158,6 +182,7 @@ pub fn jsonify(s: &Statement) -> Result<Statement, String> {
 }
 
 /// The string form of a statement (no color).
+#[must_use]
 pub fn statement_to_string(s: &Statement) -> String {
     let mut out = String::new();
     for t in s {
@@ -167,6 +192,7 @@ pub fn statement_to_string(s: &Statement) -> String {
 }
 
 /// The string form of a statement with ANSI color codes.
+#[must_use]
 pub fn statement_to_color_string(s: &Statement) -> String {
     let mut out = String::new();
     for t in s {
@@ -178,6 +204,7 @@ pub fn statement_to_color_string(s: &Statement) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fmt::Write as _;
 
     fn flatten_lines(input: &str) -> Vec<String> {
         let v: Value = serde_json::from_str(input).unwrap();
@@ -315,7 +342,7 @@ mod tests {
             if i > 0 {
                 big.push(',');
             }
-            big.push_str(&format!("\"item{}\"", i));
+            let _ = write!(big, "\"item{i}\"");
         }
         big.push(']');
         let v: Value = serde_json::from_str(&big).unwrap();
@@ -330,7 +357,7 @@ mod tests {
     fn flatten_handles_deep_nesting() {
         let mut deep = String::new();
         for i in 0..50 {
-            deep.push_str(&format!("{{\"k{i}\":"));
+            let _ = write!(deep, "{{\"k{i}\":");
         }
         deep.push_str("{\"leaf\":1}");
         deep.push_str(&"}".repeat(50));
@@ -340,10 +367,25 @@ mod tests {
         assert_eq!(lines[0], "json = {};");
         let mut path = String::from("json");
         for i in 0..50 {
-            path.push_str(&format!(".k{i}"));
+            let _ = write!(path, ".k{i}");
         }
         assert_eq!(lines[50], format!("{path} = {{}};"));
         assert_eq!(lines[51], format!("{path}.leaf = 1;"));
+    }
+
+    #[test]
+    fn flatten_rejects_deep_nesting() {
+        let mut v = Value::Object(serde_json::Map::new());
+        for _ in 0..600 {
+            let mut map = serde_json::Map::new();
+            map.insert("k".to_string(), v);
+            v = Value::Object(map);
+        }
+        let prefix = vec![Token::new("json", TokenType::Bare)];
+        let mut ss = Vec::new();
+        let result = fill(&mut ss, &prefix, &v);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("depth"));
     }
 
     #[test]

@@ -24,6 +24,7 @@ use std::process::Command;
 /// assert_eq!(split_words(r"prog a\ b"), ["prog", "a b"]);
 /// assert_eq!(split_words("prog \"a\\\"b\""), ["prog", "a\"b"]);
 /// ```
+#[must_use]
 pub fn split_words(cmd: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut current = String::new();
@@ -84,6 +85,11 @@ pub struct ExecCommand {
 
 impl ExecCommand {
     /// Parses a command template with [`split_words`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the command string is empty or contains only
+    /// whitespace.
     pub fn parse(cmd: &str) -> Result<Self, String> {
         let mut words = split_words(cmd);
         if words.is_empty() {
@@ -97,6 +103,10 @@ impl ExecCommand {
     }
 
     /// Runs the command once with `line` appended as the final argument.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the command fails to start or exits with a non-zero status.
     pub fn run_line(&self, line: &str) -> Result<(), String> {
         let status = Command::new(&self.program)
             .args(&self.args)
@@ -118,6 +128,10 @@ impl ExecCommand {
 /// The child's stdout/stderr are inherited (they go to the process's stdout).
 /// If the command cannot be started or exits with a non-zero status, an
 /// error is returned.
+///
+/// # Errors
+///
+/// Returns an error if the command fails to start or any invocation exits with a non-zero status.
 pub fn exec_lines(cmd: &str, lines: &[String]) -> Result<(), String> {
     let runner = ExecCommand::parse(cmd)?;
     for line in lines {
@@ -153,7 +167,7 @@ mod tests {
 
     #[test]
     fn empty_command_returns_empty_vec() {
-        assert!(split_words("   ").is_empty());
+        assert_eq!(split_words("   "), [] as [String; 0]);
     }
 
     // --- Added tests for coverage gaps ---

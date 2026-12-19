@@ -8,6 +8,7 @@
 //! same type can easily be used when gronning and ungronning (like the original).
 
 use serde_json::Value;
+use std::fmt::Write as _;
 
 /// ANSI color codes used in output (approximation of the original gron's
 /// scheme, which uses `github.com/fatih/color`).
@@ -92,6 +93,7 @@ impl Token {
     }
 
     /// Returns true if the token is a valid value type.
+    #[must_use]
     pub fn is_value(&self) -> bool {
         matches!(
             self.typ,
@@ -106,6 +108,7 @@ impl Token {
     }
 
     /// Returns true if the token is a punctuation type.
+    #[must_use]
     pub fn is_punct(&self) -> bool {
         matches!(
             self.typ,
@@ -119,16 +122,17 @@ impl Token {
     }
 
     /// ANSI color sequence for the token, or `None` if it has no color.
+    #[must_use]
     pub fn color_code(&self) -> Option<&'static str> {
         match self.typ {
             TokenType::Bare => Some(colors::BARE),
-            TokenType::NumericKey => Some(colors::NUM),
-            TokenType::QuotedKey => Some(colors::STR),
-            TokenType::LBrace | TokenType::RBrace => Some(colors::BRACE),
-            TokenType::Str => Some(colors::STR),
-            TokenType::Number => Some(colors::NUM),
+            TokenType::NumericKey | TokenType::Number => Some(colors::NUM),
+            TokenType::QuotedKey | TokenType::Str => Some(colors::STR),
+            TokenType::LBrace
+            | TokenType::RBrace
+            | TokenType::EmptyArray
+            | TokenType::EmptyObject => Some(colors::BRACE),
             TokenType::True | TokenType::False | TokenType::Null => Some(colors::BOOL),
-            TokenType::EmptyArray | TokenType::EmptyObject => Some(colors::BRACE),
             _ => None,
         }
     }
@@ -145,6 +149,7 @@ impl Token {
     /// assert_eq!(Token::new("=", TokenType::Equals).format(), " = ");
     /// assert_eq!(Token::new(".", TokenType::Dot).format(), ".");
     /// ```
+    #[must_use]
     pub fn format(&self) -> String {
         if self.typ == TokenType::Equals {
             format!(" {} ", self.text)
@@ -154,6 +159,7 @@ impl Token {
     }
 
     /// The colored (ANSI-escaped) formatted version of the token text.
+    #[must_use]
     pub fn format_color(&self) -> String {
         let text = self.format();
         match self.color_code() {
@@ -168,6 +174,7 @@ impl Token {
 /// Non-empty objects and arrays are represented by their empty form (`{}`
 /// / `[]`), exactly like the original: the recursion emits their children as
 /// separate statements.
+#[must_use]
 pub fn value_token_from_value(v: &Value) -> Token {
     match v {
         Value::Object(_) => Token::new("{}", TokenType::EmptyObject),
@@ -182,11 +189,12 @@ pub fn value_token_from_value(v: &Value) -> Token {
 
 /// Converts a `serde_json::Number` into its textual representation.
 ///
-/// With the `arbitrary_precision` feature serde_json preserves the original
+/// With the `arbitrary_precision` feature `serde_json` preserves the original
 /// number lexeme, except that it normalizes positive exponents to the `e+...`
 /// form (e.g. `1e5` becomes `1e+5`). The original gron (Go `json.Number`)
 /// keeps the raw text, so we drop the `+` right after `e`/`E` to stay close
 /// to it.
+#[must_use]
 pub fn number_to_string(n: &serde_json::Number) -> String {
     let s = n.to_string();
     let mut out = String::with_capacity(s.len());
@@ -218,6 +226,7 @@ pub fn number_to_string(n: &serde_json::Number) -> String {
 /// assert_eq!(quote_string("say \"hi\""), "\"say \\\"hi\\\"\"");
 /// assert_eq!(quote_string("line\nbreak"), "\"line\\nbreak\"");
 /// ```
+#[must_use]
 pub fn quote_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -233,7 +242,9 @@ pub fn quote_string(s: &str) -> String {
             '\u{2028}' => out.push_str("\\u2028"),
             '\u{2029}' => out.push_str("\\u2029"),
             // Any other control rune is escaped as \u00XX (like the original)
-            c if c.is_control() => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c if c.is_control() => {
+                let _ = write!(out, "\\u{:04X}", c as u32);
+            }
             c => out.push(c),
         }
     }

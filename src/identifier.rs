@@ -73,6 +73,7 @@ pub(crate) fn valid_secondary_rune(c: char) -> bool {
 /// assert!(!valid_identifier("class")); // reserved word
 /// assert!(!valid_identifier(""));      // empty
 /// ```
+#[must_use]
 pub fn valid_identifier(s: &str) -> bool {
     if RESERVED_WORDS.contains(&s) || s.is_empty() {
         return false;

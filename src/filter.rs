@@ -113,6 +113,7 @@ fn unquote(s: &str) -> String {
 
 /// Extracts the path segments of a statement, ignoring the leading `json`
 /// bare token (or a leading `.`), stopping at the `=` sign.
+#[must_use]
 pub fn statement_segments(s: &Statement) -> Vec<PathSeg> {
     let mut i = 0;
     if s.first()
@@ -233,16 +234,19 @@ impl Filter {
     }
 
     /// Returns true if no filter is configured.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.path.is_none() && self.fixed.is_none() && self.regex.is_none()
     }
 
     /// Returns true if a path filter is configured.
+    #[must_use]
     pub fn path_is_set(&self) -> bool {
         self.path.is_some()
     }
 
     /// Checks only the value filters (fixed / regex) against a raw value.
+    #[must_use]
     pub fn value_matches(&self, value: &str) -> bool {
         if let Some(f) = &self.fixed {
             if !value.contains(f.as_str()) {
@@ -259,9 +263,49 @@ impl Filter {
     }
 
     /// Returns true if this statement should be kept.
+    #[must_use]
     pub fn matches(&self, s: &Statement) -> bool {
         if let Some(q) = &self.path {
             let segs = statement_segments(s);
+            if !match_prefix(&q.segments, &segs) {
+                return false;
+            }
+        }
+        if let Some(f) = &self.fixed {
+            if let Some(v) = statement_value(s) {
+                if !v.contains(f.as_str()) {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        }
+        #[cfg(feature = "regex")]
+        if let Some(re) = &self.regex {
+            if let Some(v) = statement_value(s) {
+                if !re.is_match(v) {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Returns true if this statement should be kept in stream mode.
+    ///
+    /// In stream mode, each JSON object is wrapped in `json[i]` (e.g. `json[0].a`).
+    /// This method skips the leading array index when matching path queries,
+    /// so `.a` matches `json[0].a`, `json[1].a`, etc.
+    #[must_use]
+    pub fn matches_stream(&self, s: &Statement) -> bool {
+        if let Some(q) = &self.path {
+            let mut segs = statement_segments(s);
+            // In stream mode, skip the leading array index (json[0], json[1], ...)
+            if !segs.is_empty() && matches!(segs[0], PathSeg::Index(_)) {
+                segs.remove(0);
+            }
             if !match_prefix(&q.segments, &segs) {
                 return false;
             }
@@ -295,6 +339,14 @@ impl Filter {
         }
         ss.retain(|s| self.matches(s));
     }
+
+    /// Retains in place only the statements that match (stream mode).
+    pub fn apply_stream(&self, ss: &mut Vec<Statement>) {
+        if self.is_empty() {
+            return;
+        }
+        ss.retain(|s| self.matches_stream(s));
+    }
 }
 
 /// Returns the raw value text of a statement (the value token before `;`).
@@ -326,7 +378,7 @@ mod tests {
 
     #[test]
     fn parses_index_and_quoted_key() {
-        let s = statement_from_string(r#"json.items[0].id = 1;"#);
+        let s = statement_from_string(r"json.items[0].id = 1;");
         assert_eq!(
             statement_segments(&s),
             vec![

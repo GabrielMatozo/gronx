@@ -30,6 +30,7 @@ const RUNE_ERROR: char = '\u{FFFD}';
 /// let text: Vec<&str> = tokens.iter().map(|t| t.text.as_str()).collect();
 /// assert_eq!(text, ["json", ".", "city", "=", "\"Leeds\"", ";"]);
 /// ```
+#[must_use]
 pub fn statement_from_string(text: &str) -> Vec<Token> {
     Lexer::new(text).lex()
 }
@@ -73,17 +74,14 @@ impl<'a> Lexer<'a> {
 
     /// Gets the next rune (`\u{FFFD}` at end of input, without advancing).
     fn next(&mut self) -> char {
-        match self.rest().chars().next() {
-            Some(c) => {
-                let w = c.len_utf8();
-                self.pos += w;
-                self.last_width = w;
-                c
-            }
-            None => {
-                self.last_width = 0;
-                RUNE_ERROR
-            }
+        if let Some(c) = self.rest().chars().next() {
+            let w = c.len_utf8();
+            self.pos += w;
+            self.last_width = w;
+            c
+        } else {
+            self.last_width = 0;
+            RUNE_ERROR
         }
     }
 
@@ -493,8 +491,8 @@ mod tests {
 
     #[test]
     fn empty_statement_produces_no_tokens() {
-        assert!(statement_from_string("").is_empty());
-        assert!(statement_from_string("   ").is_empty());
+        assert_eq!(statement_from_string(""), [] as [Token; 0]);
+        assert_eq!(statement_from_string("   "), [] as [Token; 0]);
     }
 
     #[test]

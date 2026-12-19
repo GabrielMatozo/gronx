@@ -345,6 +345,11 @@ limits and reports violations as **clean errors with exit code 5** (or exit code
   Single lines larger than 1 MiB are bounded at read time and fail cleanly
   without buffering unbounded stdin/RAM. The HTTP response body is read through
   the same bounded reader, so oversized responses fail with exit code 4.
+- **URL fetch DNS resolution (TOCTOU):** `gronx` resolves DNS to block private IPs,
+  but `ureq` performs a second DNS lookup when fetching. A malicious DNS server
+  could return public IPs during the check then private IPs during the fetch.
+  This is a known limitation of `ureq` 2.x; for CLI use the risk is limited to
+  users with compromised DNS resolvers.
 - **Linear `O(N)` `--ungron` reconstruction.** Statements fold directly into
   one in-place JSON tree (`UngronBuilder`), so reconstructing 1,000,000 array
   elements uses ~107 MiB peak RSS instead of quadratic intermediate clones.

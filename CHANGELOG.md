@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-19
+
+### Added
+- **URL security hardening** (behind `url` feature):
+  - **Request timeout** (15 s) so a stalled server cannot hang the process.
+  - **Redirect limit** (5) — a redirect loop fails cleanly instead of spinning.
+  - **SSRF protection:** private/loopback/reserved IP ranges are resolved and
+    rejected before the request is made (`10/8`, `127/8`, `172.16/12`,
+    `192.168/16`, `169.254/16`, `::1`, `fe80::/10`, IPv6 ULA `fc00::/7`,
+    IPv4-mapped IPv6, and unspecified `0.0.0.0`/`::`).
+  - **Total body cap** (10 MiB) alongside the existing 1 MiB per-line limit.
+- **`MAX_DEPTH` guard in flatten** (512): deeply nested JSON now fails with a
+  clean error instead of exhausting the stack.
+- **Integration tests** for URL SSRF blocking and invalid-URL handling.
+
+### Changed
+- **Clippy pedantic clean:** 101 warnings removed. `#[must_use]` on pure
+  functions, `# Errors`/`# Panics` doc sections across the public API,
+  `let...else` refactors, `format!` string interpolation, and duplicate match
+  arms merged.
+- **Exit-code constants** (`EXIT_*`) are now `i32`, matching `std::process`
+  directly and removing unsafe `u32 as i32` casts.
+
+### Fixed
+- **Doctest coverage restored** — `gron_stream_reader`, `gron_values_reader`,
+  and `ungron_reader` examples now match the current signatures and behavior.
+
 ## [0.3.1] - 2026-12-17
 
 ### Added

@@ -186,6 +186,12 @@ pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
 ///
 /// Objects merge key by key; arrays grow to the larger length and fill
 /// gaps with `null`; scalar values: the second one wins.
+///
+/// # Errors
+///
+/// Returns an error if the nesting depth exceeds `MAX_UNGRON_DEPTH` (1000),
+/// or if attempting to merge incompatible types (object with non-object, or
+/// array with non-array).
 pub fn recursive_merge(mut a: Value, b: Value) -> Result<Value, UngronError> {
     merge_in_place(&mut a, b, 0)?;
     Ok(a)
@@ -199,9 +205,8 @@ fn merge_in_place(target: &mut Value, incoming: Value, depth: usize) -> Result<(
     }
     match target {
         Value::Object(a_map) => {
-            let b_map = match incoming {
-                Value::Object(m) => m,
-                _ => return Err(fatal("cannot merge object with non-object")),
+            let Value::Object(b_map) = incoming else {
+                return Err(fatal("cannot merge object with non-object"));
             };
             for (k, vb) in b_map {
                 if let Some(va) = a_map.get_mut(&k) {
@@ -213,9 +218,8 @@ fn merge_in_place(target: &mut Value, incoming: Value, depth: usize) -> Result<(
             Ok(())
         }
         Value::Array(a_arr) => {
-            let b_arr = match incoming {
-                Value::Array(a) => a,
-                _ => return Err(fatal("cannot merge array with non-array")),
+            let Value::Array(b_arr) = incoming else {
+                return Err(fatal("cannot merge array with non-array"));
             };
             if b_arr.len() > a_arr.len() {
                 a_arr.resize(b_arr.len(), Value::Null);
@@ -312,11 +316,18 @@ pub struct UngronBuilder {
 
 impl UngronBuilder {
     /// Creates an empty builder.
+    #[must_use]
     pub fn new() -> Self {
         Self { root: None }
     }
 
     /// Parses and inserts a single statement into the accumulated JSON tree.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the statement cannot be parsed (invalid syntax), or
+    /// if the JSON depth exceeds `MAX_UNGRON_DEPTH` (1000), or if attempting to
+    /// merge incompatible types (object with non-object, or array with non-array).
     pub fn push(&mut self, s: &Statement) -> Result<(), UngronError> {
         match parse_statement(s) {
             Ok((keys, value)) => insert_path(&mut self.root, keys, value),
@@ -327,6 +338,16 @@ impl UngronBuilder {
 
     /// Consumes the builder, unwrapping the top-level `"json"` key when it is
     /// the sole root entry.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no statements were parsed.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the `json` key is missing from the object (this is impossible
+    /// because the condition `map.len() == 1 && map.contains_key("json")` is
+    /// checked just before).
     pub fn finish(self) -> Result<Value, UngronError> {
         let mut merged = self
             .root
@@ -345,6 +366,10 @@ impl UngronBuilder {
 ///
 /// If the final structure is an object with exactly the key `json`, that
 /// value becomes the root (same behavior as the original).
+///
+/// # Errors
+///
+/// Returns an error if parsing any statement fails (see [`UngronBuilder::push`]).
 pub fn to_interface(ss: &[Statement]) -> Result<Value, UngronError> {
     let mut builder = UngronBuilder::new();
     for s in ss {
@@ -356,6 +381,11 @@ pub fn to_interface(ss: &[Statement]) -> Result<Value, UngronError> {
 /// Builds a statement from the JSON representation `[path, value]`
 /// (used by `--json --ungron`). Same as the original's
 /// `statementFromJSONSpec`.
+///
+/// # Errors
+///
+/// Returns an error if the input is not valid JSON, if the top-level value
+/// is not a 2-element array, or if the first element is not an array (path).
 pub fn statement_from_json_spec(line: &str) -> Result<Statement, String> {
     let v: Value =
         serde_json::from_str(line).map_err(|e| format!("invalid JSON representation: {e}"))?;
@@ -382,8 +412,7 @@ pub fn statement_from_json_spec(line: &str) -> Result<Statement, String> {
                 if let Some(i) = n.as_i64() {
                     if i < 0 {
                         return Err(format!(
-                            "array index {} is negative; only non-negative indices are supported",
-                            i
+                            "array index {i} is negative; only non-negative indices are supported"
                         ));
                     }
                     let key = i.to_string();
@@ -447,6 +476,7 @@ const RESET: &str = "\u{1b}[0m";
 /// let v = json!({"a": 1});
 /// assert_eq!(pretty_value(&v, false), "{\n  \"a\": 1\n}");
 /// ```
+#[must_use]
 pub fn pretty_value(v: &Value, color: bool) -> String {
     let mut out = String::new();
     write_pretty(&mut out, v, 0, color);
@@ -1155,7 +1185,7 @@ mod tests {
             let tokens: Vec<Token> = stmt;
             let value = ungron_tokens(&tokens).unwrap();
             // ungron_tokens keeps the `json` wrapper; unwrap it first
-            assert_eq!(value["json"]["a"], expected, "spec={}", spec);
+            assert_eq!(value["json"]["a"], expected, "spec={spec}");
         }
     }
 
@@ -1174,7 +1204,7 @@ mod tests {
             Err("invalid JSON layout: expected [path, value]".to_string())
         );
         assert_eq!(
-            statement_from_json_spec(r#"[1,2,3]"#),
+            statement_from_json_spec(r"[1,2,3]"),
             Err("invalid JSON layout: expected array with 2 elements".to_string())
         );
         // path must itself be an array
@@ -1229,7 +1259,7 @@ mod tests {
         let v = serde_json::json!({"a": 1, "b": "hello"});
         let out = pretty_value(&v, true);
         assert!(out.contains('\u{1b}')); // Has ANSI codes
-        assert!(out.contains("a"));
+        assert!(out.contains('a'));
         assert!(out.contains("hello"));
     }
 

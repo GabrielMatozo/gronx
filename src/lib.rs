@@ -43,25 +43,25 @@ use crate::flatten::{fill, jsonify, statement_to_color_string, statement_to_stri
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
 
 // Exit codes (match the original gron)
-pub const EXIT_OK: u32 = 0;
-pub const EXIT_OPEN_FILE: u32 = 1;
-pub const EXIT_READ_INPUT: u32 = 2;
-pub const EXIT_FORM_STATEMENTS: u32 = 3;
-pub const EXIT_FETCH_URL: u32 = 4;
-pub const EXIT_PARSE_STATEMENTS: u32 = 5;
-pub const EXIT_JSON_ENCODE: u32 = 6;
+pub const EXIT_OK: i32 = 0;
+pub const EXIT_OPEN_FILE: i32 = 1;
+pub const EXIT_READ_INPUT: i32 = 2;
+pub const EXIT_FORM_STATEMENTS: i32 = 3;
+pub const EXIT_FETCH_URL: i32 = 4;
+pub const EXIT_PARSE_STATEMENTS: i32 = 5;
+pub const EXIT_JSON_ENCODE: i32 = 6;
 /// gronx extension (original gron has no `--exec`).
-pub const EXIT_EXEC: u32 = 7;
+pub const EXIT_EXEC: i32 = 7;
 
 /// An execution error with the appropriate exit code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GronxError {
-    pub code: u32,
+    pub code: i32,
     pub message: String,
 }
 
 impl GronxError {
-    pub fn new(code: u32, message: impl Into<String>) -> Self {
+    pub fn new(code: i32, message: impl Into<String>) -> Self {
         GronxError {
             code,
             message: message.into(),
@@ -257,7 +257,7 @@ fn make_stream_prefix(index: usize) -> Statement {
 pub(crate) fn read_line_limited<R: BufRead>(
     reader: &mut R,
     raw: &mut Vec<u8>,
-    oversize_code: u32,
+    oversize_code: i32,
     is_first: bool,
 ) -> Result<Option<String>, GronxError> {
     raw.clear();
@@ -299,24 +299,67 @@ pub(crate) fn read_line_limited<R: BufRead>(
 ///
 /// ```
 /// use std::io::Cursor;
-/// use gronx::{gron_stream_reader, Config};
+/// use gronx::{gron_stream_reader, Config, Filter};
 ///
 /// let cfg = Config::default();
 /// let mut lines = Vec::new();
-/// gron_stream_reader(Cursor::new("{\"a\":1}\n"), &cfg, |line| {
+/// gron_stream_reader(Cursor::new("{\"a\":1}\n"), &cfg, &Filter::default(), |line| {
 ///     lines.push(line);
 ///     Ok(())
 /// }).unwrap();
 /// assert_eq!(lines, ["json = [];", "json[0] = {};", "json[0].a = 1;"]);
 /// ```
+///
+/// # Errors
+///
+/// Returns `GronxError` with `EXIT_FORM_STATEMENTS` on invalid JSON, or `EXIT_READ_INPUT`
+/// on I/O errors, invalid UTF-8, or lines exceeding 1 MiB.
 pub fn gron_stream_reader<R: BufRead, F>(
     mut reader: R,
     cfg: &Config,
+    filter: &Filter,
     mut emit: F,
 ) -> Result<(), GronxError>
 where
     F: FnMut(String) -> Result<(), GronxError>,
 {
+    let mut raw = Vec::new();
+
+    // Read and validate the first line before emitting the header.
+    // This avoids emitting partial output on invalid input.
+    let Some(first_line) = read_line_limited(&mut reader, &mut raw, EXIT_FORM_STATEMENTS, true)?
+    else {
+        // Empty input: emit empty array and return.
+        let top = vec![
+            Token::new("json", TokenType::Bare),
+            Token::new("=", TokenType::Equals),
+            Token::new("[]", TokenType::EmptyArray),
+            Token::new(";", TokenType::Semi),
+        ];
+        let top_line = if cfg.json {
+            let js = jsonify(&top).map_err(|e| {
+                GronxError::new(
+                    EXIT_FORM_STATEMENTS,
+                    format!("failed to form statements: {e}"),
+                )
+            })?;
+            render_statement(&js, cfg.color)
+        } else {
+            render_statement(&top, cfg.color)
+        };
+        emit(top_line)?;
+        return Ok(());
+    };
+
+    // Parse and validate the first value.
+    let first_value = parse_first_value(&first_line).map_err(|e| {
+        GronxError::new(
+            EXIT_FORM_STATEMENTS,
+            format!("failed to form statements: {e}"),
+        )
+    })?;
+
+    // Emit header now that we know the first line is valid.
     let top = vec![
         Token::new("json", TokenType::Bare),
         Token::new("=", TokenType::Equals),
@@ -336,11 +379,15 @@ where
     };
     emit(top_line)?;
 
-    let mut raw = Vec::new();
+    // Emit the first value.
     let mut index = 0usize;
-    while let Some(line) =
-        read_line_limited(&mut reader, &mut raw, EXIT_FORM_STATEMENTS, index == 0)?
-    {
+    check_stream_index(index)?;
+    let prefix = make_stream_prefix(index);
+    process_and_emit_value(&first_value, &prefix, *cfg, filter, &mut emit)?;
+    index += 1;
+
+    // Stream remaining lines.
+    while let Some(line) = read_line_limited(&mut reader, &mut raw, EXIT_FORM_STATEMENTS, false)? {
         let value = parse_first_value(&line).map_err(|e| {
             GronxError::new(
                 EXIT_FORM_STATEMENTS,
@@ -348,44 +395,67 @@ where
             )
         })?;
 
-        if index >= crate::ungron::MAX_ARRAY_INDEX {
-            return Err(GronxError::new(
-                EXIT_FORM_STATEMENTS,
-                format!(
-                    "stream index {} exceeds maximum of {}",
-                    index,
-                    crate::ungron::MAX_ARRAY_INDEX
-                ),
-            ));
-        }
-
+        check_stream_index(index)?;
         let prefix = make_stream_prefix(index);
-
-        let mut ss: Vec<Statement> = Vec::new();
-        fill(&mut ss, &prefix, &value).map_err(|e| {
-            GronxError::new(
-                EXIT_FORM_STATEMENTS,
-                format!("failed to form statements: {e}"),
-            )
-        })?;
-        if cfg.sort {
-            sort_statements(&mut ss);
-        }
-        for s in ss {
-            let rendered = if cfg.json {
-                let js = jsonify(&s).map_err(|e| {
-                    GronxError::new(
-                        EXIT_FORM_STATEMENTS,
-                        format!("failed to form statements: {e}"),
-                    )
-                })?;
-                render_statement(&js, cfg.color)
-            } else {
-                render_statement(&s, cfg.color)
-            };
-            emit(rendered)?;
-        }
+        process_and_emit_value(&value, &prefix, *cfg, filter, &mut emit)?;
         index += 1;
+    }
+    Ok(())
+}
+
+/// Processes a JSON value into statements and emits them.
+///
+/// Forms statements from `value`, applies filters and sorting, and emits the
+/// rendered output line by line.
+fn process_and_emit_value<F>(
+    value: &serde_json::Value,
+    prefix: &Statement,
+    cfg: Config,
+    filter: &Filter,
+    emit: &mut F,
+) -> Result<(), GronxError>
+where
+    F: FnMut(String) -> Result<(), GronxError>,
+{
+    let mut ss: Vec<Statement> = Vec::new();
+    fill(&mut ss, prefix, value).map_err(|e| {
+        GronxError::new(
+            EXIT_FORM_STATEMENTS,
+            format!("failed to form statements: {e}"),
+        )
+    })?;
+    if cfg.sort {
+        sort_statements(&mut ss);
+    }
+    // Apply filter before emitting (stream mode: skip leading array index).
+    filter.apply_stream(&mut ss);
+    for s in ss {
+        let rendered = if cfg.json {
+            let js = jsonify(&s).map_err(|e| {
+                GronxError::new(
+                    EXIT_FORM_STATEMENTS,
+                    format!("failed to form statements: {e}"),
+                )
+            })?;
+            render_statement(&js, cfg.color)
+        } else {
+            render_statement(&s, cfg.color)
+        };
+        emit(rendered)?;
+    }
+    Ok(())
+}
+
+/// Returns an error if `index` is at or above `MAX_ARRAY_INDEX`.
+fn check_stream_index(index: usize) -> Result<(), GronxError> {
+    if index >= crate::ungron::MAX_ARRAY_INDEX {
+        return Err(GronxError::new(
+            EXIT_FORM_STATEMENTS,
+            format!(
+                "stream index {index} exceeds maximum of {}",
+                crate::ungron::MAX_ARRAY_INDEX
+            ),
+        ));
     }
     Ok(())
 }
@@ -411,7 +481,8 @@ where
 /// ```
 pub fn gron_stream(input: &str, cfg: &Config) -> Result<Vec<String>, GronxError> {
     let mut out = Vec::new();
-    gron_stream_reader(io::Cursor::new(input.as_bytes()), cfg, |line| {
+    let filter = Filter::default();
+    gron_stream_reader(io::Cursor::new(input.as_bytes()), cfg, &filter, |line| {
         out.push(line);
         Ok(())
     })?;
@@ -421,18 +492,24 @@ pub fn gron_stream(input: &str, cfg: &Config) -> Result<Vec<String>, GronxError>
 /// Streams gron assignments from `reader`, emitting raw scalar values line by
 /// line (like `jq -r`) without buffering the entire output.
 ///
+/// # Errors
+///
+/// Returns `GronxError` with `EXIT_READ_INPUT` on I/O errors, invalid UTF-8,
+/// or lines exceeding 1 MiB. Returns `EXIT_PARSE_STATEMENTS` on empty or
+/// malformed gron statements.
+///
 /// # Examples
 ///
 /// ```
 /// use std::io::Cursor;
 /// use gronx::gron_values_reader;
 ///
-/// let mut values = Vec::new();
-/// gron_values_reader(Cursor::new("json.name = \"Ada\";\n"), |v| {
-///     values.push(v);
+/// let mut lines = Vec::new();
+/// gron_values_reader(Cursor::new("json.a = 1;\njson.b = 2;\n"), |line| {
+///     lines.push(line);
 ///     Ok(())
 /// }).unwrap();
-/// assert_eq!(values, ["Ada"]);
+/// assert_eq!(lines, ["1", "2"]);
 /// ```
 pub fn gron_values_reader<R: BufRead, F>(mut reader: R, mut emit: F) -> Result<(), GronxError>
 where
@@ -535,14 +612,21 @@ pub fn gron_values(input: &str) -> Result<Vec<String>, GronxError> {
 /// Reconstructs pretty-printed JSON incrementally from statements read via
 /// `reader` without buffering the whole input text in memory.
 ///
+/// # Errors
+///
+/// Returns `GronxError` with `EXIT_READ_INPUT` on I/O errors, invalid UTF-8,
+/// or lines exceeding 1 MiB. Returns `EXIT_PARSE_STATEMENTS` on malformed gron
+/// statements or invalid JSON spec lines.
+///
 /// # Examples
 ///
 /// ```
 /// use std::io::Cursor;
 /// use gronx::ungron_reader;
 ///
-/// let json = ungron_reader(Cursor::new("json.a = 1;\n"), false, false).unwrap();
-/// assert_eq!(json, "{\n  \"a\": 1\n}");
+/// // gron input -> JSON output
+/// let result = ungron_reader(Cursor::new("json.a = 1;\njson.b = [];\n"), false, false).unwrap();
+/// assert_eq!(result, "{\n  \"a\": 1,\n  \"b\": []\n}");
 /// ```
 pub fn ungron_reader<R: BufRead>(
     mut reader: R,
@@ -605,8 +689,8 @@ pub fn ungron(input: &str, color: bool, json_spec: bool) -> Result<Vec<String>, 
 mod tests {
     use super::*;
 
-    fn gron_str(input: &str, cfg: &Config) -> Vec<String> {
-        gron(input, cfg).unwrap()
+    fn gron_str(input: &str, cfg: Config) -> Vec<String> {
+        gron(input, &cfg).unwrap()
     }
 
     #[test]
@@ -645,7 +729,7 @@ mod tests {
         assert_eq!(
             gron_str(
                 "42",
-                &Config {
+                Config {
                     color: false,
                     sort: true,
                     json: false
@@ -656,7 +740,7 @@ mod tests {
         assert_eq!(
             gron_str(
                 "\"hi\"",
-                &Config {
+                Config {
                     color: false,
                     sort: true,
                     json: false
@@ -667,7 +751,7 @@ mod tests {
         assert_eq!(
             gron_str(
                 "null",
-                &Config {
+                Config {
                     color: false,
                     sort: true,
                     json: false
@@ -678,7 +762,7 @@ mod tests {
         assert_eq!(
             gron_str(
                 "[]",
-                &Config {
+                Config {
                     color: false,
                     sort: true,
                     json: false
@@ -689,7 +773,7 @@ mod tests {
         assert_eq!(
             gron_str(
                 "{}",
-                &Config {
+                Config {
                     color: false,
                     sort: true,
                     json: false
@@ -705,7 +789,7 @@ mod tests {
         assert_eq!(
             gron_str(
                 "{\"a\":1} garbage",
-                &Config {
+                Config {
                     color: false,
                     sort: true,
                     json: false
@@ -777,7 +861,7 @@ mod tests {
     #[test]
     fn values_ignores_empty_containers() {
         let out = gron_values("json.o = {};\n").unwrap();
-        assert!(out.is_empty());
+        assert_eq!(out, [] as [String; 0]);
     }
 
     #[test]
@@ -800,7 +884,7 @@ mod tests {
     fn no_sort_preserves_document_order() {
         let lines = gron_str(
             r#"{"zeta":1,"alpha":2}"#,
-            &Config {
+            Config {
                 color: false,
                 sort: false,
                 json: false,
@@ -896,7 +980,7 @@ mod tests {
         // "json;" keeps a Semi token after stripping `json`, so it does not
         // fail; it simply yields no scalar values.
         let out = gron_values("json;\n").unwrap();
-        assert!(out.is_empty());
+        assert_eq!(out, [] as [String; 0]);
     }
 
     #[test]

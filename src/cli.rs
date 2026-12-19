@@ -52,6 +52,7 @@ Examples:
     about = "Transform JSON (from a file or stdin) into discrete assignments to make it greppable",
     after_help = AFTER_HELP
 )]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Cli {
     /// Print version
     #[arg(short = 'V', long = "version", action = clap::ArgAction::Version)]
@@ -201,7 +202,7 @@ fn read_input(path: Option<&str>) -> Result<String, GronxError> {
 }
 
 /// Runs a streaming line-producing function directly to stdout (with optional
-/// per-line flushing) or via `--exec`, handling BrokenPipe cleanly.
+/// per-line flushing) or via `--exec`, handling `BrokenPipe` cleanly.
 fn run_streaming<F>(exec_cmd: Option<&str>, flush_each: bool, mut producer: F) -> i32
 where
     F: FnMut(&mut dyn FnMut(String) -> Result<(), GronxError>) -> Result<(), GronxError>,
@@ -211,7 +212,7 @@ where
             Ok(r) => r,
             Err(message) => {
                 eprintln!("{message}");
-                return EXIT_EXEC as i32;
+                return EXIT_EXEC;
             }
         };
         let mut emit_exec = |line: String| {
@@ -220,7 +221,7 @@ where
                 .map_err(|message| GronxError::new(EXIT_EXEC, message))
         };
         return match producer(&mut emit_exec) {
-            Ok(()) => EXIT_OK as i32,
+            Ok(()) => EXIT_OK,
             Err(e) => report_error(&e),
         };
     }
@@ -262,12 +263,12 @@ where
             if let Err(e) = writer.flush() {
                 if e.kind() != io::ErrorKind::BrokenPipe {
                     eprintln!("failed to write output: {e}");
-                    return EXIT_READ_INPUT as i32;
+                    return EXIT_READ_INPUT;
                 }
             }
-            EXIT_OK as i32
+            EXIT_OK
         }
-        Err(_) if broken_pipe => EXIT_OK as i32,
+        Err(_) if broken_pipe => EXIT_OK,
         Err(e) => report_error(&e),
     }
 }
@@ -276,10 +277,10 @@ where
 fn write_output(lines: &[String], exec_cmd: Option<&str>) -> i32 {
     if let Some(cmd) = exec_cmd {
         return match exec::exec_lines(cmd, lines) {
-            Ok(()) => EXIT_OK as i32,
+            Ok(()) => EXIT_OK,
             Err(message) => {
                 eprintln!("{message}");
-                EXIT_EXEC as i32
+                EXIT_EXEC
             }
         };
     }
@@ -290,25 +291,25 @@ fn write_output(lines: &[String], exec_cmd: Option<&str>) -> i32 {
         if let Err(e) = writeln!(writer, "{line}") {
             if e.kind() == io::ErrorKind::BrokenPipe {
                 // the consumer went away (e.g. piping into `head`); stop quietly
-                return EXIT_OK as i32;
+                return EXIT_OK;
             }
             eprintln!("failed to write output: {e}");
             // exit code 2: the original has no dedicated "write" code
-            return EXIT_READ_INPUT as i32;
+            return EXIT_READ_INPUT;
         }
     }
     if let Err(e) = writer.flush() {
         if e.kind() != io::ErrorKind::BrokenPipe {
             eprintln!("failed to write output: {e}");
-            return EXIT_READ_INPUT as i32;
+            return EXIT_READ_INPUT;
         }
     }
-    EXIT_OK as i32
+    EXIT_OK
 }
 
 fn report_error(e: &GronxError) -> i32 {
     eprintln!("{e}");
-    e.code as i32
+    e.code
 }
 
 /// Decides whether a raw value (from `--values`) is kept by the filter.
@@ -321,12 +322,15 @@ fn value_kept(filter: &Filter, value: &str) -> bool {
         return true;
     }
     if filter.path_is_set() {
-        return false;
+        // In --values mode, path queries cannot be applied to bare values,
+        // so keep everything (the path is already stripped).
+        return true;
     }
     filter.value_matches(value)
 }
 
 /// Runs the CLI and returns the process exit code.
+#[must_use]
 pub fn run() -> i32 {
     let cli = Cli::parse();
 
@@ -340,13 +344,13 @@ pub fn run() -> i32 {
             "elvish" => Shell::Elvish,
             other => {
                 eprintln!("unsupported shell: {other}");
-                return EXIT_READ_INPUT as i32;
+                return EXIT_READ_INPUT;
             }
         };
         let mut cmd = Cli::command();
         let name = cmd.get_name().to_string();
         generate(shell, &mut cmd, name, &mut io::stdout());
-        return EXIT_OK as i32;
+        return EXIT_OK;
     }
 
     #[cfg(feature = "man")]
@@ -354,10 +358,10 @@ pub fn run() -> i32 {
         if let Err(e) = clap_mangen::Man::new(Cli::command()).render(&mut io::stdout()) {
             if e.kind() != io::ErrorKind::BrokenPipe {
                 eprintln!("failed to generate man page: {e}");
-                return EXIT_READ_INPUT as i32;
+                return EXIT_READ_INPUT;
             }
         }
-        return EXIT_OK as i32;
+        return EXIT_OK;
     }
 
     let color = cli.color_enabled();
@@ -403,16 +407,6 @@ pub fn run() -> i32 {
         });
     }
 
-    if cli.stream {
-        let mut reader = match open_reader(cli.input.as_deref()) {
-            Ok(r) => r,
-            Err(e) => return report_error(&e),
-        };
-        return run_streaming(cli.exec.as_deref(), true, |emit| {
-            gron_stream_reader(&mut reader, &cfg, emit)
-        });
-    }
-
     let filter = match Filter::try_new(
         cli.path.as_deref(),
         cli.filter.as_deref(),
@@ -421,6 +415,16 @@ pub fn run() -> i32 {
         Ok(f) => f,
         Err(e) => return report_error(&e),
     };
+
+    if cli.stream {
+        let mut reader = match open_reader(cli.input.as_deref()) {
+            Ok(r) => r,
+            Err(e) => return report_error(&e),
+        };
+        return run_streaming(cli.exec.as_deref(), true, |emit| {
+            gron_stream_reader(&mut reader, &cfg, &filter, emit)
+        });
+    }
 
     let input = match read_input(cli.input.as_deref()) {
         Ok(input) => input,
@@ -437,6 +441,9 @@ pub fn run() -> i32 {
 mod tests {
     use super::*;
 
+    // Test helper: four independent boolean flags for a Cli. Acceptable for a
+    // unit-test-only constructor.
+    #[allow(clippy::fn_params_excessive_bools)]
     fn cli_with(ungron: bool, values: bool, colorize: bool, monochrome: bool) -> Cli {
         Cli {
             version: (),

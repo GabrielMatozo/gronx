@@ -5,6 +5,7 @@
 //!
 //! Only `std::process::Command` is used — no extra test dependencies.
 
+use std::fmt::Write as FmtWrite;
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
@@ -134,7 +135,7 @@ fn given_empty_stdin_when_gronned_then_exits_nonzero() {
     let output = run_with_stdin(&[], "");
 
     assert!(!output.status.success());
-    assert!(!stderr_text(&output).is_empty());
+    assert_ne!(stderr_text(&output), "");
 }
 
 #[test]
@@ -238,20 +239,19 @@ fn given_array_exceeding_max_index_when_gronned_then_fails_cleanly() {
         if i > 0 {
             big.push(',');
         }
-        big.push_str(&format!("\"item{}\"", i));
+        let _ = <String as FmtWrite>::write_fmt(&mut big, format_args!("\"item{i}\""));
     }
     big.push(']');
     let output = run_with_stdin(&["--no-sort"], &big);
     assert!(!output.status.success());
     assert!(stderr_text(&output).contains("exceeds maximum"));
 }
-
 #[test]
 fn given_stream_exceeding_max_index_when_gronned_then_fails_cleanly() {
     // Stream with > MAX_ARRAY_INDEX lines should fail with a clean error
     let mut input = String::new();
     for i in 0..=1_000_000 {
-        input.push_str(&format!("{}\n", i));
+        let _ = <String as FmtWrite>::write_fmt(&mut input, format_args!("{i}\n"));
     }
     let output = run_with_stdin(&["-s"], &input);
     assert!(!output.status.success());
@@ -454,7 +454,7 @@ fn given_exec_flag_with_failing_command_when_gronned_then_exits_nonzero() {
     let output = run_with_stdin(&["-e", "false"], r#"{"a":1}"#);
 
     assert_eq!(output.status.code(), Some(7), "exec failure should exit 7");
-    assert!(!stderr_text(&output).is_empty());
+    assert_ne!(stderr_text(&output), "");
 }
 
 // ---------------------------------------------------------------------------
@@ -532,7 +532,7 @@ fn given_overflowing_numeric_index_when_ungronned_then_fails_cleanly() {
 
     assert!(!output.status.success());
     assert_ne!(output.status.code(), Some(101), "must not panic");
-    assert!(!stderr_text(&output).is_empty());
+    assert_ne!(stderr_text(&output), "");
 }
 
 #[test]
@@ -555,7 +555,7 @@ fn given_values_on_bare_json_word_when_gronned_then_fails_cleanly() {
 
     assert!(!output.status.success());
     assert_ne!(output.status.code(), Some(101), "must not panic");
-    assert!(!stderr_text(&output).is_empty());
+    assert_ne!(stderr_text(&output), "");
 }
 
 // ---------------------------------------------------------------------------
@@ -857,7 +857,7 @@ fn given_help_flag_then_shows_all_flags() {
         "--version",
         "-h",
     ] {
-        assert!(help.contains(flag), "help should contain {}", flag);
+        assert!(help.contains(flag), "help should contain {flag}");
     }
 }
 
@@ -1000,7 +1000,7 @@ fn given_directory_as_file_when_gronned_then_fails_to_read() {
 
     let code = output.status.code();
     assert!(
-        matches!(code, Some(1) | Some(2)),
+        matches!(code, Some(1 | 2)),
         "passing a directory must exit 1 or 2 (open/read), got {code:?}"
     );
     let err = stderr_text(&output);
@@ -1029,7 +1029,7 @@ fn given_consumer_closes_stdout_early_when_gronned_then_stops_quietly() {
         if i > 0 {
             data.push(',');
         }
-        data.push_str(&format!("{{\"k{i}\":{i}}}"));
+        let _ = <String as FmtWrite>::write_fmt(&mut data, format_args!("{{\"k{i}\":{i}}}"));
     }
     data.push(']');
     child
@@ -1148,7 +1148,7 @@ fn given_path_not_found_when_gronned_then_emits_nothing() {
     let output = run_with_stdin(&["-p", ".missing"], r#"{"a":1}"#);
 
     assert!(output.status.success());
-    assert!(stdout_lines(&output).is_empty());
+    assert_eq!(stdout_lines(&output), [] as [std::string::String; 0]);
 }
 
 #[test]
@@ -1189,6 +1189,83 @@ fn given_regex_filter_when_gronned_then_keeps_matching_values() {
     assert!(lines.iter().any(|l| l.contains("123")));
     assert!(lines.iter().any(|l| l.contains("456")));
     assert!(!lines.iter().any(|l| l.contains("x1")));
+}
+
+// ---------------------------------------------------------------------------
+// Scenario: URL input security (feature `url`)
+// ---------------------------------------------------------------------------
+
+#[test]
+#[cfg(feature = "url")]
+fn given_private_ip_url_when_fetched_then_blocked_with_exit_4() {
+    // SSRF guard: private/loopback addresses must be rejected before any request.
+    for url in [
+        "http://127.0.0.1:9999/x",
+        "http://10.0.0.1:9999/x",
+        "http://192.168.1.1:9999/x",
+        "http://172.16.5.5:9999/x",
+        "http://[::1]:9999/x",
+    ] {
+        let output = gronx_command().arg(url).output().expect("gronx should run");
+        assert_eq!(output.status.code(), Some(4), "url={url}");
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            err.contains("SSRF blocked") || err.contains("loopback"),
+            "url={url}, stderr={err}"
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "url")]
+fn given_invalid_url_scheme_when_fetched_then_rejected() {
+    // A URL with no host should fail DNS/parse cleanly, not hang.
+    let output = gronx_command()
+        .arg("http:///path")
+        .output()
+        .expect("gronx should run");
+    assert_eq!(output.status.code(), Some(4));
+}
+
+#[test]
+#[cfg(feature = "url")]
+fn given_ipv6_ula_when_fetched_then_blocked() {
+    // IPv6 Unique Local Address (fc00::/7) must be blocked
+    let output = gronx_command()
+        .arg("http://[fc00::1]:9999/x")
+        .output()
+        .expect("gronx should run");
+    assert_eq!(output.status.code(), Some(4));
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(err.contains("SSRF blocked") && err.contains("private IPv6"));
+}
+
+#[test]
+#[cfg(feature = "url")]
+fn given_ipv4_mapped_ipv6_when_fetched_then_blocked() {
+    // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1) must be blocked
+    let output = gronx_command()
+        .arg("http://[::ffff:127.0.0.1]:9999/x")
+        .output()
+        .expect("gronx should run");
+    assert_eq!(output.status.code(), Some(4));
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(err.contains("SSRF blocked") && err.contains("private IP"));
+}
+
+#[test]
+#[cfg(feature = "url")]
+fn given_unspecified_ip_when_fetched_then_blocked() {
+    // Unspecified addresses (0.0.0.0, ::) must be blocked
+    for url in ["http://0.0.0.0:9999/x", "http://[::]:9999/x"] {
+        let output = gronx_command().arg(url).output().expect("gronx should run");
+        assert_eq!(output.status.code(), Some(4), "url={url}");
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            err.contains("SSRF blocked") && err.contains("unspecified"),
+            "url={url}"
+        );
+    }
 }
 
 #[test]
