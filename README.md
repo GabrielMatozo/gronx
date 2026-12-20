@@ -173,7 +173,7 @@ Release assets include `sha256sums.txt` plus a keyless Sigstore bundle
 $ sha256sum -c sha256sums.txt
 $ cosign verify-blob sha256sums.txt \
     --bundle sha256sums.txt.sigstore.json \
-    --certificate-identity-regexp 'https://github\.com/GabrielMatozo/gronx/\.github/workflows/release\.yml@refs/tags/v.*' \
+    --certificate-identity-regexp 'https://github\.com/GabrielMatozo/gronx/\.github/workflows/release\.yml@refs/(tags/v.*|heads/master)' \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
