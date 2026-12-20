@@ -39,8 +39,8 @@ version, tag_url, tag_sha, crate_sha = sys.argv[2:6]
 
 formula = root / "packaging/homebrew/gronx.rb"
 text = formula.read_text(encoding="utf-8")
-text = re.sub(r'^(\s*url )"".*?""$', rf'\1"{tag_url}"', text, count=1, flags=re.M)
-text = re.sub(r'^(\s*sha256 )"".*?""$', rf'\1"{tag_sha}"', text, count=1, flags=re.M)
+text = re.sub(r'^(\s*url )".*"$', rf'\1"{tag_url}"', text, count=1, flags=re.M)
+text = re.sub(r'^(\s*sha256 )".*"$', rf'\1"{tag_sha}"', text, count=1, flags=re.M)
 formula.write_text(text, encoding="utf-8")
 
 pkgbuild = root / "packaging/aur/PKGBUILD"

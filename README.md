@@ -166,6 +166,17 @@ Packaging files live in [`packaging/`](packaging/) and `flake.nix`; after a new
 tag and crates.io publish, refresh versions and hashes with
 `scripts/update-packaging.sh <version>`.
 
+Release assets include `sha256sums.txt` plus a keyless Sigstore bundle
+(`sha256sums.txt.sigstore.json`) signed by the release workflow. Verify with:
+
+```console
+$ sha256sum -c sha256sums.txt
+$ cosign verify-blob sha256sums.txt \
+    --bundle sha256sums.txt.sigstore.json \
+    --certificate-identity-regexp 'https://github\.com/GabrielMatozo/gronx/\.github/workflows/release\.yml@refs/tags/v.*' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
 ### Minimum supported Rust version
 
 `gronx` builds on **Rust 1.85+**. The MSRV is pinned by `rust-version` in

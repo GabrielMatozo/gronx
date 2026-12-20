@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   AUR `PKGBUILD` (`packaging/aur/PKGBUILD`), Nix flake (`flake.nix`), and
   `scripts/update-packaging.sh` to bump versions and SHA-256 digests after a
   release.
+- **Release checksums and signatures:** the release workflow now generates
+  `sha256sums.txt` for all archives and signs it with cosign keyless OIDC
+  (`sha256sums.txt.sigstore.json`). `workflow_dispatch` accepts a `tag` input
+  to rebuild assets and attach checksums/signatures to an existing release.
 
 ### Changed
 - **Lower flatten memory and allocations:** `flatten` now exposes a `visit`
