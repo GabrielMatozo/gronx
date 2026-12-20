@@ -11,7 +11,7 @@
 
       packageFor = pkgs: pkgs.rustPlatform.buildRustPackage {
         pname = "gronx";
-        version = "0.4.0";
+        version = "0.4.1";
         src = self;
         cargoLock.lockFile = ./Cargo.lock;
         buildFeatures = [ "completions" "man" ];
