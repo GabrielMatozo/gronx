@@ -1,0 +1,45 @@
+# Maintainer: Gabriel Matozo <gabrielmatozo@users.noreply.github.com>
+pkgname=gronx
+pkgver=0.3.2
+pkgrel=1
+pkgdesc="A fast, safe Rust port of gron: make JSON greppable"
+arch=('x86_64' 'aarch64')
+url="https://github.com/GabrielMatozo/gronx"
+license=('MIT')
+makedepends=('cargo')
+source=("https://static.crates.io/crates/$pkgname/$pkgname-$pkgver.crate")
+sha256sums=('222d5866b1921fd4c99b1eb93ccc3b8e2a9edc7468f4f5a4ba19e3ac9f6c7458')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export CARGO_HOME="$srcdir/cargo"
+  cargo fetch --locked
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export CARGO_HOME="$srcdir/cargo"
+  cargo build --release --frozen --locked
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export CARGO_HOME="$srcdir/cargo"
+  cargo test --release --frozen --locked --all-targets
+  cargo test --release --frozen --locked --doc
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 "target/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
+  install -Dm644 completions/gronx.bash "$pkgdir/usr/share/bash-completion/completions/gronx"
+  install -Dm644 completions/_gronx "$pkgdir/usr/share/zsh/site-functions/_gronx"
+  install -Dm644 completions/gronx.fish "$pkgdir/usr/share/fish/vendor_completions.d/gronx.fish"
+  install -Dm644 completions/gronx.ps1 "$pkgdir/usr/share/powershell/Scripts/gronx.ps1"
+  install -Dm644 completions/gronx.elv "$pkgdir/usr/share/elvish/lib/gronx.elv"
+  install -Dm644 man/gronx.1 "$pkgdir/usr/share/man/man1/gronx.1"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  for script in gronx-to-csv gronx-to-yaml gronx-to-toml gronx-diff gronx-validate gronx-jq; do
+    install -Dm755 "scripts/$script" "$pkgdir/usr/bin/$script"
+  done
+}

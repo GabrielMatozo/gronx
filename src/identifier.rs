@@ -42,19 +42,21 @@ const RESERVED_WORDS: &[&str] = &[
 
 /// Returns true for runes that are valid as the first rune in an identifier.
 ///
-/// This approximates the Go categories `Lu Ll Lm Lo Nl` plus `$` and `_`
-/// using the Rust standard library (Rust does not expose the Unicode general
-/// category directly; the practical difference is titlecase characters, which
-/// are vanishingly rare as the first rune of a key).
+/// Mirrors gron's `validFirstRune`: Unicode `Lu Ll Lm Lo Nl`, plus `$` and `_`.
+/// `unicode_ident::is_xid_start` covers the letter categories and `Nl`;
+/// `is_alphabetic` fills any remaining `Other_ID_Start` letters.
 pub(crate) fn valid_first_rune(c: char) -> bool {
-    c == '$' || c == '_' || c.is_alphabetic()
+    c == '$' || c == '_' || unicode_ident::is_xid_start(c) || c.is_alphabetic()
 }
 
 /// Returns true for runes that are valid as any rune other than the first.
 ///
-/// Approximates the Go categories `Lu Ll Lm Lo Nl Mn Mc Nd Pc` plus `$` and `_`.
+/// Mirrors gron's `validSecondaryRune`: the first-rune set plus Unicode
+/// `Mn Mc Nd Pc` (combining marks, digits, connector punctuation).
+/// `unicode_ident::is_xid_continue` covers marks, decimal digits and connector
+/// punctuation without pulling in `No` symbols like superscripts.
 pub(crate) fn valid_secondary_rune(c: char) -> bool {
-    valid_first_rune(c) || c.is_numeric() || c == '$'
+    valid_first_rune(c) || unicode_ident::is_xid_continue(c)
 }
 
 /// Checks whether a string is a valid JavaScript identifier.
@@ -108,6 +110,11 @@ mod tests {
             assert!(valid_identifier(k), "should be valid: {k}");
         }
         assert!(valid_identifier("名前"));
+        // Combining marks (Mn/Mc) are valid after the first rune, matching gron.
+        assert!(valid_identifier("e\u{301}"));
+        assert!(valid_identifier("deva\u{93c}"));
+        // Connector punctuation is valid in secondary position.
+        assert!(valid_identifier("a\u{203f}b"));
     }
 
     #[test]

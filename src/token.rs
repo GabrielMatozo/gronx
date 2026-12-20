@@ -196,9 +196,18 @@ pub fn value_token_from_value(v: &Value) -> Token {
 /// to it.
 #[must_use]
 pub fn number_to_string(n: &serde_json::Number) -> String {
-    let s = n.to_string();
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
+    let mut out = String::new();
+    write_number(n, &mut out);
+    out
+}
+
+/// Appends the textual representation of a `serde_json::Number` to `out`
+/// without allocating an intermediate string.
+///
+/// Same normalization as [`number_to_string`]: the `+` after a positive
+/// exponent is dropped to stay close to Go's raw `json.Number` lexeme.
+pub fn write_number(n: &serde_json::Number, out: &mut String) {
+    let mut chars = n.as_str().chars().peekable();
     while let Some(c) = chars.next() {
         if (c == 'e' || c == 'E') && chars.peek() == Some(&'+') {
             out.push(c);
@@ -207,7 +216,6 @@ pub fn number_to_string(n: &serde_json::Number) -> String {
             out.push(c);
         }
     }
-    out
 }
 
 /// Quotes and escapes a string for use in gron output.
@@ -229,6 +237,14 @@ pub fn number_to_string(n: &serde_json::Number) -> String {
 #[must_use]
 pub fn quote_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
+    write_quoted(s, &mut out);
+    out
+}
+
+/// Appends `s` quoted and escaped to `out`, without allocating a new string.
+///
+/// Uses the same escaping as [`quote_string`].
+pub fn write_quoted(s: &str, out: &mut String) {
     out.push('"');
     for c in s.chars() {
         match c {
@@ -249,7 +265,6 @@ pub fn quote_string(s: &str) -> String {
         }
     }
     out.push('"');
-    out
 }
 
 #[cfg(test)]

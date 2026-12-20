@@ -13,7 +13,7 @@
 //! `-F`/`--filter` (fixed string) and `-p`/`--path` are available.
 
 use crate::flatten::Statement;
-use crate::token::TokenType;
+use crate::token::{Token, TokenType};
 use crate::GronxError;
 
 #[cfg(feature = "regex")]
@@ -114,7 +114,7 @@ fn unquote(s: &str) -> String {
 /// Extracts the path segments of a statement, ignoring the leading `json`
 /// bare token (or a leading `.`), stopping at the `=` sign.
 #[must_use]
-pub fn statement_segments(s: &Statement) -> Vec<PathSeg> {
+pub fn statement_segments(s: &[Token]) -> Vec<PathSeg> {
     let mut i = 0;
     if s.first()
         .is_some_and(|t| t.typ == TokenType::Bare && t.text == "json")
@@ -264,7 +264,7 @@ impl Filter {
 
     /// Returns true if this statement should be kept.
     #[must_use]
-    pub fn matches(&self, s: &Statement) -> bool {
+    pub fn matches(&self, s: &[Token]) -> bool {
         if let Some(q) = &self.path {
             let segs = statement_segments(s);
             if !match_prefix(&q.segments, &segs) {
@@ -299,7 +299,7 @@ impl Filter {
     /// This method skips the leading array index when matching path queries,
     /// so `.a` matches `json[0].a`, `json[1].a`, etc.
     #[must_use]
-    pub fn matches_stream(&self, s: &Statement) -> bool {
+    pub fn matches_stream(&self, s: &[Token]) -> bool {
         if let Some(q) = &self.path {
             let mut segs = statement_segments(s);
             // In stream mode, skip the leading array index (json[0], json[1], ...)
@@ -350,7 +350,7 @@ impl Filter {
 }
 
 /// Returns the raw value text of a statement (the value token before `;`).
-fn statement_value(s: &Statement) -> Option<&str> {
+fn statement_value(s: &[Token]) -> Option<&str> {
     s.iter()
         .rev()
         .find(|t| t.is_value())

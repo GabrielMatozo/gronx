@@ -37,7 +37,10 @@ pub use token::{Token, TokenType};
 #[cfg(feature = "url")]
 pub use fetch::is_url;
 
-use crate::flatten::{fill, jsonify, statement_to_color_string, statement_to_string};
+use crate::flatten::{
+    check_limits, jsonify, statement_to_color_string, statement_to_string, visit, write_statement,
+    write_statement_color, VisitError,
+};
 
 /// Maximum line length in stream/ungron mode (1 MiB, same as the original).
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
@@ -127,6 +130,7 @@ fn cmp_numeric_key(a: &str, b: &str) -> Ordering {
     ia.cmp(&ib)
 }
 
+#[cfg(test)]
 fn sort_statements(ss: &mut [Statement]) {
     ss.sort_by(cmp_statements);
 }
@@ -194,8 +198,43 @@ pub fn gron(input: &str, cfg: &Config) -> Result<Vec<String>, GronxError> {
     gron_with_filter(input, cfg, &Filter::default())
 }
 
+/// Formats one statement into `out`, applying `--json` and color settings.
+fn write_rendered(s: &[Token], cfg: Config, out: &mut String) -> Result<(), GronxError> {
+    if cfg.json {
+        let js = jsonify(s).map_err(|e| {
+            GronxError::new(
+                EXIT_FORM_STATEMENTS,
+                format!("failed to form statements: {e}"),
+            )
+        })?;
+        if cfg.color {
+            write_statement_color(&js, out);
+        } else {
+            write_statement(&js, out);
+        }
+    } else if cfg.color {
+        write_statement_color(s, out);
+    } else {
+        write_statement(s, out);
+    }
+    Ok(())
+}
+
+fn map_visit_error(err: VisitError<GronxError>) -> GronxError {
+    match err {
+        VisitError::Flatten(msg) => GronxError::new(
+            EXIT_FORM_STATEMENTS,
+            format!("failed to form statements: {msg}"),
+        ),
+        VisitError::Emit(err) => err,
+    }
+}
+
 /// The `gron` action with an optional [`Filter`] (path query / value filters)
 /// applied to the flattened statements before rendering.
+///
+/// Statements are visited in sorted (or document) order directly during the
+/// traversal, so no intermediate statement list is built.
 ///
 /// # Errors
 ///
@@ -213,36 +252,78 @@ pub fn gron_with_filter(
     })?;
 
     let prefix = vec![Token::new("json", TokenType::Bare)];
-    let mut ss: Vec<Statement> = Vec::new();
-    fill(&mut ss, &prefix, &value).map_err(|e| {
+    let mut out = Vec::new();
+    let mut buf = String::new();
+    visit(&value, &prefix, cfg.sort, |s| {
+        if filter.is_empty() || filter.matches(s) {
+            buf.clear();
+            write_rendered(s, *cfg, &mut buf)?;
+            out.push(buf.clone());
+        }
+        Ok(())
+    })
+    .map_err(map_visit_error)?;
+    Ok(out)
+}
+
+/// Flattens `input` and passes each rendered line to `emit` without
+/// materializing the full output in memory.
+///
+/// Extra memory beyond the parsed JSON value is `O(depth)` plus the length of
+/// the current line. Flattening limits are checked before the first line is
+/// emitted, so errors never leave partial output behind.
+///
+/// # Errors
+///
+/// Returns `GronxError` with `EXIT_FORM_STATEMENTS` on invalid JSON or
+/// flattening limits, or forwards any error returned by `emit`.
+///
+/// # Examples
+///
+/// ```
+/// use gronx::{gron_each_line, Config, Filter};
+///
+/// let cfg = Config::default();
+/// let mut lines = Vec::new();
+/// gron_each_line(r#"{"a":1}"#, &cfg, &Filter::default(), |line| {
+///     lines.push(line.to_string());
+///     Ok(())
+/// }).unwrap();
+/// assert_eq!(lines, ["json = {};", "json.a = 1;"]);
+/// ```
+pub fn gron_each_line<F>(
+    input: &str,
+    cfg: &Config,
+    filter: &Filter,
+    mut emit: F,
+) -> Result<(), GronxError>
+where
+    F: FnMut(&str) -> Result<(), GronxError>,
+{
+    let value = parse_first_value(input).map_err(|e| {
+        GronxError::new(
+            EXIT_FORM_STATEMENTS,
+            format!("failed to form statements: {e}"),
+        )
+    })?;
+    check_limits(&value).map_err(|e| {
         GronxError::new(
             EXIT_FORM_STATEMENTS,
             format!("failed to form statements: {e}"),
         )
     })?;
 
-    if cfg.sort {
-        sort_statements(&mut ss);
-    }
-
-    filter.apply(&mut ss);
-
-    let mut out = Vec::with_capacity(ss.len());
-    for s in ss {
-        let line = if cfg.json {
-            let js = jsonify(&s).map_err(|e| {
-                GronxError::new(
-                    EXIT_FORM_STATEMENTS,
-                    format!("failed to form statements: {e}"),
-                )
-            })?;
-            render_statement(&js, cfg.color)
-        } else {
-            render_statement(&s, cfg.color)
-        };
-        out.push(line);
-    }
-    Ok(out)
+    let prefix = vec![Token::new("json", TokenType::Bare)];
+    let mut buf = String::new();
+    visit(&value, &prefix, cfg.sort, |s| {
+        if filter.is_empty() || filter.matches(s) {
+            buf.clear();
+            write_rendered(s, *cfg, &mut buf)?;
+            emit(&buf)?;
+        }
+        Ok(())
+    })
+    .map_err(map_visit_error)
 }
 
 fn make_stream_prefix(index: usize) -> Statement {
@@ -417,33 +498,17 @@ fn process_and_emit_value<F>(
 where
     F: FnMut(String) -> Result<(), GronxError>,
 {
-    let mut ss: Vec<Statement> = Vec::new();
-    fill(&mut ss, prefix, value).map_err(|e| {
-        GronxError::new(
-            EXIT_FORM_STATEMENTS,
-            format!("failed to form statements: {e}"),
-        )
-    })?;
-    if cfg.sort {
-        sort_statements(&mut ss);
-    }
-    // Apply filter before emitting (stream mode: skip leading array index).
-    filter.apply_stream(&mut ss);
-    for s in ss {
-        let rendered = if cfg.json {
-            let js = jsonify(&s).map_err(|e| {
-                GronxError::new(
-                    EXIT_FORM_STATEMENTS,
-                    format!("failed to form statements: {e}"),
-                )
-            })?;
-            render_statement(&js, cfg.color)
-        } else {
-            render_statement(&s, cfg.color)
-        };
-        emit(rendered)?;
-    }
-    Ok(())
+    let mut buf = String::new();
+    visit(value, prefix, cfg.sort, |s| {
+        // Stream mode: skip the leading array index when matching paths.
+        if filter.is_empty() || filter.matches_stream(s) {
+            buf.clear();
+            write_rendered(s, cfg, &mut buf)?;
+            emit(buf.clone())?;
+        }
+        Ok(())
+    })
+    .map_err(map_visit_error)
 }
 
 /// Returns an error if `index` is at or above `MAX_ARRAY_INDEX`.
@@ -1109,5 +1174,34 @@ mod tests {
         let mut list = vec![long.clone(), short_key.clone()];
         sort_statements(&mut list);
         assert_eq!(list, vec![short_key, long]);
+    }
+
+    #[test]
+    fn gron_each_line_matches_gron_output() {
+        let input = r#"{"b":[1,2],"a":{"x":true,"y":null}}"#;
+        let cfg = Config::default();
+        let mut lines = Vec::new();
+        gron_each_line(input, &cfg, &Filter::default(), |line| {
+            lines.push(line.to_string());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(lines, gron(input, &cfg).unwrap());
+    }
+
+    #[test]
+    fn gron_each_line_propagates_emitter_error_and_rejects_invalid_json() {
+        let cfg = Config::default();
+        let mut seen = 0usize;
+        let err = gron_each_line(r#"{"a":1,"b":2}"#, &cfg, &Filter::default(), |_| {
+            seen += 1;
+            Err(GronxError::new(EXIT_FORM_STATEMENTS, "stop"))
+        })
+        .unwrap_err();
+        assert_eq!(err.message, "stop");
+        assert_eq!(seen, 1, "visitor should stop on the first emitter error");
+
+        let err = gron_each_line("not json", &cfg, &Filter::default(), |_| Ok(())).unwrap_err();
+        assert_eq!(err.code, EXIT_FORM_STATEMENTS);
     }
 }

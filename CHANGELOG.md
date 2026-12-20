@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-20
+
+### Added
+- **Streaming library API** `gron_each_line`: parses, filters, and emits each
+  gron statement through a callback with a reusable scratch buffer. The CLI now
+  renders output through this path, so flattening no longer builds a full
+  `Vec<String>` of statements first. Statements are visited in output order
+  (natural-sorted or document order) without a separate sort step.
+- **Comparative benchmark** (`benches/bench.py`, `benches/README.md`): a
+  deterministic ~64 MiB API-like workload timed against upstream `gron` and
+  `fastgron`, reporting median wall time and peak RSS. Results are in the
+  README.
+- **Compatibility corpus** (`tests/corpus/`, `scripts/check-corpus.sh`, CI
+  `compat-corpus` job): 13 varied JSON documents checked for byte-identical
+  output against upstream `gron` v0.7.1 plus an `--ungron` round-trip.
+- **Distribution packaging**: Homebrew formula (`packaging/homebrew/gronx.rb`),
+  AUR `PKGBUILD` (`packaging/aur/PKGBUILD`), Nix flake (`flake.nix`), and
+  `scripts/update-packaging.sh` to bump versions and SHA-256 digests after a
+  release.
+
+### Changed
+- **Lower flatten memory and allocations:** `flatten` now exposes a `visit`
+  API that walks the value in final order, reuses a scratch buffer, and writes
+  rendered lines directly; `-F`/`-E` filters and `--exec` consume borrowed
+  lines instead of owned strings. `write_number` and `write_quoted` avoid
+  intermediate allocations.
+- `--stream` and `--exec` take `&str` lines through the internal streaming
+  pipeline.
+
+### Fixed
+- **Unicode identifier matching now follows gron exactly:** secondary
+  identifier runes accept Unicode `Mn`/`Mc` combining marks, `Nd` digits, and
+  `Pc` connector punctuation (`unicode-ident`). Keys such as `e\u{301}` are
+  emitted as bare identifiers instead of bracket notation.
+
 ## [0.3.2] - 2026-12-19
 
 ### Added

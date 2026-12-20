@@ -156,11 +156,15 @@ Linux (musl), macOS, and Windows via GitHub Releases.
 | crates.io | `cargo install gronx --locked` | ✅ works now |
 | cargo-binstall | `cargo binstall gronx` | ✅ works via prebuilt release assets |
 | Prebuilt binaries | [Releases — latest](https://github.com/GabrielMatozo/gronx/releases/latest) | ✅ Linux/macOS/Windows archives |
-| Homebrew / Linuxbrew | — | 🚧 planned |
-| Nix / nixpkgs | — | 🚧 planned |
-| Arch (AUR) | — | 🚧 planned |
+| Nix flake | `nix run github:GabrielMatozo/gronx` | ✅ flake at repo root |
+| Homebrew / Linuxbrew | `brew install --formula ./packaging/homebrew/gronx.rb` | 📦 formula in repo (tap pending) |
+| Arch (AUR) | `makepkg -si` in `packaging/aur/` | 📦 PKGBUILD in repo (AUR pending) |
 
 </details>
+
+Packaging files live in [`packaging/`](packaging/) and `flake.nix`; after a new
+tag and crates.io publish, refresh versions and hashes with
+`scripts/update-packaging.sh <version>`.
 
 ### Minimum supported Rust version
 
@@ -199,8 +203,9 @@ Linux (musl), macOS, and Windows via GitHub Releases.
   and index limits return clean errors instead of stack-overflowing or
   exhausting memory. See [Robustness Limits](#robustness-limits).
 - 📚 **CLI + Rust library** — use `gronx` from the shell or embed its
-  `gron` / `gron_stream_reader` / `gron_values_reader` / `ungron_reader` APIs
-  in your own Rust crates.
+  `gron` / `gron_each_line` / `gron_stream_reader` / `gron_values_reader` /
+  `ungron_reader` APIs in your own Rust crates. `gron_each_line` streams
+  statements into a callback without building an intermediate `Vec<String>`.
 - 🌍 **Unicode-safe** — emoji, accented keys, and arbitrary-precision integers
   round-trip exactly.
 
@@ -296,6 +301,25 @@ $ python3 -c 'print("[" + ",".join(["1"]*1_000_000) + "]")' > /tmp/1m.json
 $ gronx --no-sort /tmp/1m.json > /tmp/1m.gron
 $ gronx --ungron /tmp/1m.gron > /dev/null
 ```
+
+### Comparative benchmark
+
+`benches/bench.py` generates a deterministic ~64 MiB API-response-like JSON
+document (4M+ statements: nested objects, arrays, unicode, numbers, nulls,
+quoted keys) and reports median wall time and peak RSS over 3 runs:
+
+| Tool | Version | Median Time | Peak RSS | Throughput |
+| ---- | ------- | ----------- | -------- | ---------- |
+| **gronx (sorted)** | 0.4.0 | 1.72 s | 917 MiB | 37 MiB/s |
+| **gronx `--no-sort`** | 0.4.0 | 1.66 s | 918 MiB | 39 MiB/s |
+| gron (Go) | dev | 11.23 s | 3239 MiB | 6 MiB/s |
+| fastgron (C++) | 0.7.7 | 0.22 s | 140 MiB | 290 MiB/s |
+
+`gronx` is ~6.5× faster than the original `gron` and uses ~3.5× less memory.
+`fastgron` is still much faster because it parses with SIMD and skips gron's
+sorted/escaped semantics; `gronx` trades some raw speed for 100% safe Rust,
+byte-compatible output, and lower complexity. Reproduce with:
+`python3 benches/bench.py --gron /path/to/gron --fastgron /path/to/fastgron`.
 
 ### How `gronx` compares
 

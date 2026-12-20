@@ -17,7 +17,7 @@ use crate::exec;
 use crate::fetch;
 use crate::filter::Filter;
 use crate::{
-    gron_stream_reader, gron_values_reader, gron_with_filter, ungron_reader, Config, GronxError,
+    gron_each_line, gron_stream_reader, gron_values_reader, ungron_reader, Config, GronxError,
     EXIT_EXEC, EXIT_OK, EXIT_OPEN_FILE, EXIT_READ_INPUT,
 };
 
@@ -205,7 +205,7 @@ fn read_input(path: Option<&str>) -> Result<String, GronxError> {
 /// per-line flushing) or via `--exec`, handling `BrokenPipe` cleanly.
 fn run_streaming<F>(exec_cmd: Option<&str>, flush_each: bool, mut producer: F) -> i32
 where
-    F: FnMut(&mut dyn FnMut(String) -> Result<(), GronxError>) -> Result<(), GronxError>,
+    F: FnMut(&mut dyn FnMut(&str) -> Result<(), GronxError>) -> Result<(), GronxError>,
 {
     if let Some(cmd) = exec_cmd {
         let runner = match exec::ExecCommand::parse(cmd) {
@@ -215,9 +215,9 @@ where
                 return EXIT_EXEC;
             }
         };
-        let mut emit_exec = |line: String| {
+        let mut emit_exec = |line: &str| {
             runner
-                .run_line(&line)
+                .run_line(line)
                 .map_err(|message| GronxError::new(EXIT_EXEC, message))
         };
         return match producer(&mut emit_exec) {
@@ -229,7 +229,7 @@ where
     let stdout = io::stdout();
     let mut writer = BufWriter::new(stdout.lock());
     let mut broken_pipe = false;
-    let mut emit_stdout = |line: String| -> Result<(), GronxError> {
+    let mut emit_stdout = |line: &str| -> Result<(), GronxError> {
         if broken_pipe {
             return Ok(());
         }
@@ -399,7 +399,7 @@ pub fn run() -> i32 {
         return run_streaming(cli.exec.as_deref(), false, |emit| {
             gron_values_reader(&mut reader, |value| {
                 if value_kept(&filter, &value) {
-                    emit(value)
+                    emit(&value)
                 } else {
                     Ok(())
                 }
@@ -422,7 +422,7 @@ pub fn run() -> i32 {
             Err(e) => return report_error(&e),
         };
         return run_streaming(cli.exec.as_deref(), true, |emit| {
-            gron_stream_reader(&mut reader, &cfg, &filter, emit)
+            gron_stream_reader(&mut reader, &cfg, &filter, |line| emit(&line))
         });
     }
 
@@ -431,10 +431,9 @@ pub fn run() -> i32 {
         Err(e) => return report_error(&e),
     };
 
-    match gron_with_filter(&input, &cfg, &filter) {
-        Ok(lines) => write_output(&lines, cli.exec.as_deref()),
-        Err(e) => report_error(&e),
-    }
+    run_streaming(cli.exec.as_deref(), false, |emit| {
+        gron_each_line(&input, &cfg, &filter, |line| emit(line))
+    })
 }
 
 #[cfg(test)]

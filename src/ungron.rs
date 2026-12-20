@@ -650,7 +650,7 @@ mod tests {
         });
         let lines: String = ss
             .iter()
-            .map(crate::flatten::statement_to_string)
+            .map(|s| crate::flatten::statement_to_string(s))
             .collect::<Vec<_>>()
             .join("\n");
         // back to original
@@ -669,7 +669,7 @@ mod tests {
         crate::flatten::fill(&mut ss, &prefix, &v).unwrap();
         let lines: String = ss
             .iter()
-            .map(crate::flatten::statement_to_string)
+            .map(|s| crate::flatten::statement_to_string(s))
             .collect::<Vec<_>>()
             .join("\n");
         let ss2: Vec<Statement> = lines.lines().map(statement_from_string).collect();
