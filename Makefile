@@ -20,7 +20,7 @@ man_dir                 ?= $(PREFIX)/share/man/man1
 # Regenerate the man page from the built binary (requires the `man` feature).
 man/gronx.1:
 	@command -v cargo >/dev/null 2>&1 || { echo "cargo not found" >&2; exit 1; }
-	@cargo build --features completions,man 2>/dev/null
+	@cargo build --features completions,man
 	@mkdir -p man
 	@./target/debug/gronx --generate-man > "$@"
 

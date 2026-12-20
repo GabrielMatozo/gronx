@@ -4,8 +4,9 @@
 # Reconstructs the JSON with `gronx -u` and writes it as TOML. Python's
 # stdlib `tomllib` can only read TOML, so output is produced by a small
 # serializer that mirrors TOML 1.0.0 tables, arrays-of-tables, and inline
-# tables. Returns a clear error for values TOML cannot represent (e.g. keys
-# that are not bare TOML keys) — those are escaped where possible.
+# tables. Returns a clear error for values TOML cannot represent (e.g. null,
+# mixed arrays, keys that are not bare TOML keys) — those are escaped where
+# possible.
 #
 # Usage:
 #   cat data.json | gronx-to-toml
@@ -44,32 +45,37 @@ def bare(key):
         return key
     return json.dumps(key)  # json.dumps yields a valid TOML basic string
 
-def dump(d, prefix="", out=sys.stdout):
+def dump(d, full_prefix="", out=sys.stdout):
     # Separate scalar (or inline) entries from sub-tables, preserving order.
     scalars, tables = [], []
     for k, v in d.items():
         if isinstance(v, dict) and v:
             tables.append((k, v))
-        elif isinstance(v, list) and any(isinstance(i, dict) and i for i in v):
+        elif isinstance(v, list) and all(isinstance(i, dict) for i in v):
+            # array of tables: all elements must be dicts (allow empty)
             tables.append((k, v))
         else:
             scalars.append((k, v))
     for k, v in scalars:
-        out.write("%s%s = %s\n" % (prefix, bare(k), value(v)))
+        # Keys inside a table header are relative to that table, so no prefix.
+        out.write("%s = %s\n" % (bare(k), value(v)))
     if scalars and tables:
         out.write("\n")
     for k, v in tables:
+        bare_k = bare(k)
         if isinstance(v, list):
+            # array of tables
             for item in v:
-                out.write("\n[[%s%s]]\n" % (prefix, bare(k)))
-                dump(item, prefix="", out=out)
+                out.write("\n[[%s%s]]\n" % (full_prefix, bare_k))
+                dump(item, full_prefix + bare_k + ".", out=out)
         else:
-            out.write("\n[%s%s]\n" % (prefix, bare(k)))
-            dump(v, prefix="", out=out)
+            # single table
+            out.write("\n[%s%s]\n" % (full_prefix, bare_k))
+            dump(v, full_prefix + bare_k + ".", out=out)
 
 def value(v):
     if v is None:
-        return ""          # no explicit null in TOML 1.0; empty string
+        raise ValueError("TOML has no null; remove or replace null values")
     if v is True:
         return "true"
     if v is False:

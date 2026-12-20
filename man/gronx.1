@@ -1,6 +1,6 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH gronx 1  "gronx 0.3.1" 
+.TH gronx 1  "gronx 0.4.1" 
 .SH NAME
 gronx \- Transform JSON (from a file or stdin) into discrete assignments to make it greppable
 .SH SYNOPSIS
@@ -55,7 +55,7 @@ Generate man page (roff format)
 Print help
 .TP
 [\fIFILE\fR]
-JSON file to read from, \*(Aq\-\*(Aq for stdin (default), or a http(s) URL
+JSON file to read from, or \*(Aq\-\*(Aq for stdin (default). An http(s) URL works when built with the `url` feature
 .SH EXTRA
 Exit Codes:
   0  OK
@@ -68,13 +68,12 @@ Exit Codes:
   7  Failed to execute \-\-exec command
 
 Examples:
-  gronx https://api.github.com/zen
   gronx /tmp/apiresponse.json
   cat /tmp/apiresponse.json | gronx
   gronx /tmp/apiresponse.json | grep company | gronx \-\-ungron
   gronx \-\-json /tmp/apiresponse.json | grep likes | gronx \-\-json \-\-ungron
-  gronx https://api.github.com/users/GabrielMatozo \-p .login
+  gronx /tmp/apiresponse.json \-p .user.login
   gronx /tmp/apiresponse.json \-\-values
   gronx /tmp/apiresponse.json \-\-exec \*(Aqnotify\-send\*(Aq
 .SH VERSION
-v0.3.1
+v0.4.1

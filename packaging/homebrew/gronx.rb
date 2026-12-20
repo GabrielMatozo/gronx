@@ -9,7 +9,7 @@ class Gronx < Formula
   depends_on "rust" => :build
 
   def install
-    system "cargo", "install", *std_cargo_args
+    system "cargo", "install", *std_cargo_args, "--features", "completions,man"
 
     bash_completion.install "completions/gronx.bash" => "gronx"
     zsh_completion.install "completions/_gronx"

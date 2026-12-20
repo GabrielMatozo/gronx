@@ -1,9 +1,9 @@
 [package]
 name = "gronx"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 rust-version = "1.85"
-description = "A Rust port of gron: flatten JSON (from a file, stdin, or URL) into greppable assignments and rebuild it with --ungron"
+description = "A Rust port of gron: flatten JSON (from a file or stdin) into greppable assignments and rebuild it with --ungron"
 license = "MIT"
 authors = ["GabrielMatozo"]
 readme = "README.md"
@@ -11,7 +11,7 @@ repository = "https://github.com/GabrielMatozo/gronx"
 documentation = "https://docs.rs/gronx"
 keywords = ["json", "cli", "gron", "grep"]
 categories = ["command-line-utilities"]
-exclude = [".github/", "assets/"]
+exclude = [".github/", "assets/", "packaging/", "flake.nix"]
 
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
@@ -26,7 +26,7 @@ ureq = { version = "2", default-features = false, features = ["tls"], optional =
 default = []
 url = ["dep:ureq"]
 regex = ["dep:regex"]
-filter = ["dep:regex"]
+filter = ["regex"]
 completions = ["dep:clap_complete"]
 man = ["dep:clap_mangen"]
 
@@ -36,9 +36,11 @@ codegen-units = 1
 strip = true
 
 [package.metadata.binstall]
-pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.{ archive-format }"
+# `archive-format` renders `tgz` (no dot), but release assets end in `.tar.gz`.
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.tar.gz"
 bin-dir = "{ bin }{ binary-ext }"
 pkg-fmt = "tgz"
 
 [package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.zip"
 pkg-fmt = "zip"

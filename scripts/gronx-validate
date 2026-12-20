@@ -5,8 +5,7 @@
 #   cat bad.json | gronx-validate
 #   gronx-validate file.json
 #
-# JSON Schema check (requires jq with schema support / `check-jsonschema` for
-# full spec; here we do a fast structural check via jq):
+# JSON Schema check (requires `check-jsonschema`):
 #   gronx-validate --schema schema.json data.json
 #
 # Options:

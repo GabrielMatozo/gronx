@@ -37,10 +37,24 @@ case "${1:-}" in
     -a|--array) array=1; shift ;;
 esac
 
-# Reconstruct JSON with gronx -u, then let jq walk the tree and emit rows.
+# Reconstruct JSON with gronx -u, then let jq walk the tree and emit CSV rows.
 # -a -> unwrap top-level array into records; otherwise treat input as one record.
+# Convert non-scalar values (objects/arrays) to compact JSON strings before @csv.
+# Use @csv for header and data rows to properly quote/escape.
 if [ "$array" -eq 1 ]; then
-    gronx -u "$@" | jq -r '.[] | to_entries | map(.key) as $h | . as $e | ($h | @tsv), ($e | map(.value) | @tsv)'
+    gronx "$@" | gronx -u | jq -r '
+      . as $in |
+      ($in[0] | to_entries | map(.key)) as $h |
+      ($h | @csv),
+      ($in[] | to_entries |
+        map(if .value | type == "object" or type == "array" then .value | @json else .value end) |
+        @csv)
+    '
 else
-    gronx -u "$@" | jq -r 'to_entries | map(.key) as $h | . as $e | ($h | @tsv), ($e | map(.value) | @tsv)'
+    gronx "$@" | gronx -u | jq -r '
+      to_entries |
+      map(.key) as $h |
+      ($h | @csv),
+      (. | map(if .value | type == "object" or type == "array" then .value | @json else .value end) | @csv)
+    '
 fi

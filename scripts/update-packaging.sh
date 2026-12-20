@@ -49,6 +49,14 @@ text = re.sub(r'^pkgver=.*$', f'pkgver={version}', text, count=1, flags=re.M)
 text = re.sub(r"^sha256sums=\(.*\)$", f"sha256sums=('{crate_sha}')", text, count=1, flags=re.M)
 pkgbuild.write_text(text, encoding="utf-8")
 
+srcinfo = root / "packaging/aur/.SRCINFO"
+if srcinfo.exists():
+    text = srcinfo.read_text(encoding="utf-8")
+    text = re.sub(r'^(\s*pkgver = ).*$', rf'\g<1>{version}', text, count=1, flags=re.M)
+    text = re.sub(r'^(\s*source = ).*$', rf'\g<1>https://static.crates.io/crates/gronx/gronx-{version}.crate', text, count=1, flags=re.M)
+    text = re.sub(r'^(\s*sha256sums = ).*$', rf'\g<1>{crate_sha}', text, count=1, flags=re.M)
+    srcinfo.write_text(text, encoding="utf-8")
+
 flake = root / "flake.nix"
 text = flake.read_text(encoding="utf-8")
 text = re.sub(r'(\n\s*version = )"[^"]*";', rf'\1"{version}";', text, count=1)

@@ -22,14 +22,15 @@ jobs:
     name: Quality gate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.tag || github.ref }}
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets --all-features -- -D warnings
       # Test default features (no url, no regex)
       - run: cargo test --all-targets
       - run: cargo test --doc
@@ -66,7 +67,7 @@ jobs:
           fi
 
   upload-assets:
-    name: Build ${{ matrix.target }} (default features)
+    name: Build ${{ matrix.target }} (completions + man)
     needs: create-release
     strategy:
       fail-fast: false
@@ -82,21 +83,21 @@ jobs:
             os: windows-latest
     runs-on: ${{ matrix.os || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.tag || github.ref }}
-      - uses: taiki-e/upload-rust-binary-action@v1
+      - uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1
         with:
           bin: gronx
           target: ${{ matrix.target }}
           archive: gronx-${{ inputs.tag || github.ref_name }}-${{ matrix.target }}
           ref: refs/tags/${{ inputs.tag || github.ref_name }}
           token: ${{ secrets.GITHUB_TOKEN }}
+          features: completions,man
 
   upload-assets-with-url:
     name: Build ${{ matrix.target }} (with URL feature)
     needs: create-release
-    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -111,29 +112,29 @@ jobs:
             os: windows-latest
     runs-on: ${{ matrix.os || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.tag || github.ref }}
-      - uses: taiki-e/upload-rust-binary-action@v1
+      - uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1
         with:
           bin: gronx
           target: ${{ matrix.target }}
           archive: gronx-${{ inputs.tag || github.ref_name }}-${{ matrix.target }}-with-url
           ref: refs/tags/${{ inputs.tag || github.ref_name }}
           token: ${{ secrets.GITHUB_TOKEN }}
-          features: url,regex
+          features: url,regex,completions,man
 
   checksums:
     name: Checksums and signatures
     needs: [upload-assets, upload-assets-with-url]
-    if: ${{ !cancelled() && needs.upload-assets.result == 'success' }}
+    if: ${{ !cancelled() && needs.upload-assets.result == 'success' && needs.upload-assets-with-url.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write
     steps:
       - name: Install cosign
-        uses: sigstore/cosign-installer@v3
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
       - name: Generate checksums
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

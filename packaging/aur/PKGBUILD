@@ -19,7 +19,8 @@ prepare() {
 build() {
   cd "$pkgname-$pkgver"
   export CARGO_HOME="$srcdir/cargo"
-  cargo build --release --frozen --locked
+  # Build the release features so the shipped completions/man page match the binary.
+  cargo build --release --frozen --locked --features completions,man
 }
 
 check() {

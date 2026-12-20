@@ -134,16 +134,18 @@ alias ungron="gronx --ungron"
 
 ### Optional features
 
-By default `gronx` builds a minimal binary (~900 KiB stripped) with **no external TLS/HTTP dependencies**. The following optional features are available:
+By default `gronx` builds a minimal binary (~0.9 MiB stripped) with **no external TLS/HTTP dependencies**. The following optional features are available:
 
 | Feature | Command | Adds |
 |---------|---------|------|
-| `url` | `cargo install gronx --features url --locked` | HTTP(S) URL input (`gronx https://...`) via `ureq` + `rustls`/`ring` (~2.6 MiB) |
-| `regex` | `cargo install gronx --features regex --locked` | `-E`/`--regex` value filter via `regex` crate (~2.3 MiB) |
+| `url` | `cargo install gronx --features url --locked` | HTTP(S) URL input (`gronx https://...`) via `ureq` + `rustls`/`ring` |
+| `regex` | `cargo install gronx --features regex --locked` | `-E`/`--regex` value filter via `regex` crate |
 | `filter` | `cargo install gronx --features filter --locked` | Alias for `regex` (back-compat) |
-| `url,regex` | `cargo install gronx --features url,regex --locked` | All optional features (~4.0 MiB) |
+| `completions` | `cargo install gronx --features completions --locked` | `--generate-completion SHELL` via `clap_complete` |
+| `man` | `cargo install gronx --features man --locked` | `--generate-man` via `clap_mangen` |
+| `url,regex` | `cargo install gronx --features url,regex --locked` | All "all features" release archives |
 
-The default build (no features) includes `-p`/`--path` and `-F`/`--filter` (fixed string) — these have no external dependencies.
+The default build (no features) includes `-p`/`--path` and `-F`/`--filter` (fixed string) — these have no external dependencies. Prebuilt release archives and distro packages additionally enable `completions,man` so `--generate-completion` and `--generate-man` work out of the box.
 
 <details>
 <summary>Package managers and prebuilt binaries</summary>
@@ -166,14 +168,17 @@ Packaging files live in [`packaging/`](packaging/) and `flake.nix`; after a new
 tag and crates.io publish, refresh versions and hashes with
 `scripts/update-packaging.sh <version>`.
 
-Release assets include `sha256sums.txt` plus a keyless Sigstore bundle
-(`sha256sums.txt.sigstore.json`) signed by the release workflow. Verify with:
+Release assets include both the default archives (built with `completions,man`)
+and the `-with-url` archives (built with `url,regex,completions,man`), plus
+`sha256sums.txt` covering all of them and a keyless Sigstore bundle
+(`sha256sums.txt.sigstore.json`) signed by the release workflow from the tag
+ref. Verify with:
 
 ```console
 $ sha256sum -c sha256sums.txt
 $ cosign verify-blob sha256sums.txt \
     --bundle sha256sums.txt.sigstore.json \
-    --certificate-identity-regexp 'https://github\.com/GabrielMatozo/gronx/\.github/workflows/release\.yml@refs/(tags/v.*|heads/master)' \
+    --certificate-identity-regexp 'https://github\.com/GabrielMatozo/gronx/\.github/workflows/release\.yml@refs/tags/v.*' \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -283,16 +288,17 @@ $ gronx data.json --exec 'echo LINE:'
 
 ## Benchmarks
 
-Stripped release binary sizes (`x86_64` Linux, LTO + `codegen-units = 1` + `strip = true`):
+Stripped release binary sizes (measured on `x86_64` Linux, LTO + `codegen-units = 1` + `strip = true`):
 
 | Features | Binary Size | Notes |
 |----------|-------------|-------|
-| (default, none) | **~900 KiB** | Core only: path (`-p`), fixed filter (`-F`), no regex, no URL |
-| `regex` | ~2.3 MiB | Adds `-E`/`--regex` via `regex` crate |
-| `url` | ~2.6 MiB | Adds URL input via `ureq` + `rustls`/`ring` |
-| `url,regex` | ~4.0 MiB | All optional features (matches v0.3.0 pre-feature-gate) |
+| (none) | **~0.9 MiB** | Core only: path (`-p`), fixed filter (`-F`), no regex, no URL |
+| `completions,man` | ~1.1 MiB | Default prebuilt release archives (adds `--generate-completion`, `--generate-man`) |
+| `url,completions,man` | ~2.9 MiB | Adds URL input via `ureq` + `rustls`/`ring` |
+| `url,regex,completions,man` | ~4.2 MiB | `-with-url` release archives (all optional features) |
 
-The default build (~900 KiB) matches the v0.2.1 size (~881 KiB) before URL support was added.
+The core build (~0.9 MiB) stays close to the v0.2.1 size (~881 KiB) before URL
+support was added.
 
 Median of 3 runs on Linux (12-thread CPU) flattening and ungronning flat JSON arrays:
 
@@ -436,12 +442,16 @@ $ gronx --generate-completion elvish > ~/.config/elvish/lib/gronx.elv
 ```
 
 The `--generate-completion` flag (and `--generate-man`) are available when the
-binary is built with the `completions`/`man` cargo features, which are enabled
-in the release builds and via:
+binary is built with the `completions`/`man` cargo features. Prebuilt release
+archives, the AUR/Homebrew formulas, and the Nix flake enable them; a bare
+`cargo install gronx --locked` does not. To get them from cargo:
 
 ```console
 $ cargo install gronx --features completions,man --locked
 ```
+
+Pre-generated scripts live in `completions/` and can be installed without those
+features.
 
 To install everything for your detected shell in one step:
 
@@ -471,11 +481,11 @@ common Unix tools (`jq`, `python3`, `diff`). Copy them into your `PATH`
 
 | Script | Purpose | Uses |
 |--------|---------|------|
-| `gronx-to-csv` | flatten JSON into CSV rows | `gronx -u` + `jq` |
+| `gronx-to-csv` | flatten JSON objects/arrays into CSV rows | `gronx` + `jq` |
 | `gronx-to-yaml` | convert JSON into YAML | `gronx` + `jq @yaml` or `python3 yaml` |
 | `gronx-to-toml` | convert JSON into TOML | `gronx` + `python3` (stdlib) |
 | `gronx-diff` | semantic diff of two JSON documents | `gronx` + `diff -u` |
-| `gronx-validate` | validate JSON syntax / JSON Schema | `gronx` + `jq`/`check-jsonschema` |
+| `gronx-validate` | validate JSON syntax / JSON Schema (`check-jsonschema` for schemas) | `gronx` + optional `check-jsonschema` |
 | `gronx-jq` | pipe `gronx` lines into `jq`, keeping paths | `jq` |
 
 Examples:
@@ -506,7 +516,7 @@ $ gronx data.json | grep '.age' | gronx-jq 'select(.value > 18)'
 
 > The wrapper scripts are intentionally standalone (bash + `jq`/`python3`), so
 > they stay tiny and work with any `gronx` install — they are not compiled into
-> the main binary, which keeps the default build at ~900 KiB.
+> the main binary, which keeps the core build at ~0.9 MiB.
 
 ---
 

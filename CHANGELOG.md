@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-20
+
+### Fixed
+- **`cargo binstall gronx` works again:** the `pkg-url` template rendered
+  `.tgz` instead of the published `.tar.gz` assets (404 on Linux/macOS).
+- **Wrapper scripts**: `gronx-to-csv` now accepts JSON on stdin or as a file
+  argument, emits the `-a` header once, quotes fields as CSV, and JSON-encodes
+  nested values instead of failing; `gronx-to-toml` keeps the full key prefix
+  for nested tables, rejects `null` and mixed arrays with a clear exit 3
+  instead of invalid TOML or a traceback; `gronx-jq` splits `path = value;` on
+  the first ` = ` only, so values or keys containing ` = ` parse correctly.
+- **`filter` feature alias** now actually enables regex support
+  (`filter = ["regex"]`) instead of compiling an unused dependency.
+- **Release archives** are built with `completions,man` (both default and
+  `-with-url` variants), matching the shipped completion scripts and man page;
+  AUR, Homebrew, and Nix package builds enable the same features.
+- **Release workflow**: `-with-url` archives and checksums are built on tag
+  push too (no manual `workflow_dispatch` needed); checksum signing only runs
+  when both archive sets succeed; third-party actions are pinned by commit SHA.
+- `make man/gronx.1` no longer hides `cargo build` errors, and the default
+  build's `--help` no longer advertises URL examples or flags that need
+  optional features.
+- **Packaging sources are excluded from the published crate** (`packaging/`,
+  `flake.nix`), so a crates.io release can never ship stale version/hash
+  metadata for package managers.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added

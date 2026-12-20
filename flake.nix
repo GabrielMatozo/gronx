@@ -14,6 +14,7 @@
         version = "0.4.0";
         src = self;
         cargoLock.lockFile = ./Cargo.lock;
+        buildFeatures = [ "completions" "man" ];
 
         nativeBuildInputs = [ pkgs.installShellFiles ];
 

@@ -129,22 +129,31 @@ Maintainer-only. Follow this order (version tag first, publish second):
    git tag vX.Y.Z
    git push origin vX.Y.Z
    ```
-   On tag push the workflow:
-   - runs `cargo fmt --check`, `cargo clippy`, and `cargo test` as a gate,
-   - creates the GitHub Release for the tag if it does not exist yet
-     (`gh release create --generate-notes`),
-   - builds and uploads prebuilt archives for `x86_64-unknown-linux-musl`,
-     `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`,
-     `aarch64-apple-darwin`, and `x86_64-pc-windows-msvc`
-     (named `gronx-vX.Y.Z-<target>.tar.gz` / `.zip`).
-   It can also be re-run manually with `workflow_dispatch`, but only on a
-   `v*` tag ref (e.g. `gh workflow run release.yml --ref vX.Y.Z`); the
-   existing release is reused and assets are re-uploaded.
+   On tag push the workflow builds and uploads, for `x86_64-unknown-linux-musl`,
+   `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`,
+   `aarch64-apple-darwin`, and `x86_64-pc-windows-msvc`:
+   - default archives with `completions,man` (`gronx-vX.Y.Z-<target>.tar.gz` / `.zip`),
+   - "all features" archives with `url,regex,completions,man`
+     (`gronx-vX.Y.Z-<target>-with-url.tar.gz` / `.zip`),
+   - `sha256sums.txt` covering both sets, signed with cosign keyless OIDC
+     from the tag ref (`sha256sums.txt.sigstore.json`).
+
+   It can be re-run manually with `workflow_dispatch` on a `v*` tag ref
+   (`gh workflow run release.yml --ref vX.Y.Z -f tag=vX.Y.Z`); the existing
+   release is reused and assets are re-uploaded.
 4. **Publish to crates.io** after the tag/release is green:
    ```bash
    cargo publish
    ```
-5. **Release notes**: keep installation instructions (`cargo install gronx --locked`,
+5. **Refresh packaging** (`scripts/update-packaging.sh X.Y.Z`) for the new tag
+   and crate digests, regenerate `packaging/aur/.SRCINFO` with
+   `makepkg --printsrcinfo > packaging/aur/.SRCINFO`, and commit. `packaging/`
+   and `flake.nix` are excluded from the published crate, so this step can
+   happen after `cargo publish` without leaving stale files on crates.io.
+6. **Smoke-check the release**: `gronx --version`, `gronx --generate-completion bash`,
+   `cargo binstall gronx --no-compile` (or curl the rendered binstall URL),
+   and `sha256sum -c sha256sums.txt`.
+7. **Release notes**: keep installation instructions (`cargo install gronx --locked`,
    `cargo binstall gronx`, prebuilt asset table, crates.io link) in the GitHub
    Release body.
 

@@ -33,12 +33,11 @@ Exit Codes:
   7  Failed to execute --exec command
 
 Examples:
-  gronx https://api.github.com/zen
   gronx /tmp/apiresponse.json
   cat /tmp/apiresponse.json | gronx
   gronx /tmp/apiresponse.json | grep company | gronx --ungron
   gronx --json /tmp/apiresponse.json | grep likes | gronx --json --ungron
-  gronx https://api.github.com/users/GabrielMatozo -p .login
+  gronx /tmp/apiresponse.json -p .user.login
   gronx /tmp/apiresponse.json --values
   gronx /tmp/apiresponse.json --exec 'notify-send'";
 
@@ -112,7 +111,8 @@ pub struct Cli {
     #[cfg(feature = "man")]
     pub generate_man: bool,
 
-    /// JSON file to read from, '-' for stdin (default), or a http(s) URL
+    /// JSON file to read from, or '-' for stdin (default). An http(s) URL
+    /// works when built with the `url` feature.
     #[arg(value_name = "FILE")]
     pub input: Option<String>,
 }

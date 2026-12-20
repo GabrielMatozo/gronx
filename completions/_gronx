@@ -44,7 +44,7 @@ _gronx() {
 '--generate-man[Generate man page (roff format)]' \
 '-h[Print help]' \
 '--help[Print help]' \
-'::input -- JSON file to read from, '\''-'\'' for stdin (default), or a http(s) URL:_default' \
+'::input -- JSON file to read from, or '\''-'\'' for stdin (default). An http(s) URL works when built with the `url` feature:_default' \
 && ret=0
 }
 

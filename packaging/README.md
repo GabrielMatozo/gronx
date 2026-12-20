@@ -9,7 +9,14 @@ $ scripts/update-packaging.sh 0.4.0
 
 The script fetches the new GitHub tag tarball and crates.io `.crate`, computes
 both SHA-256 digests, and rewrites the version/hash fields in all three files
-below (plus `flake.nix`).
+below (plus `flake.nix` and `packaging/aur/.SRCINFO`). Always run it *after*
+pushing the tag and publishing to crates.io. `packaging/` and `flake.nix` are
+excluded from the published crate, so the `.crate` never carries stale
+packaging metadata.
+
+All three package builds enable `completions,man`, matching the release
+archives, so the shipped completion scripts and man page describe flags the
+installed binary actually accepts.
 
 ## Homebrew (tap)
 
