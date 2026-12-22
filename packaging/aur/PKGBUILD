@@ -1,6 +1,6 @@
 # Maintainer: Gabriel Matozo <gabrielmatozo@users.noreply.github.com>
 pkgname=gronx
-pkgver=0.4.2
+pkgver=0.4.3
 pkgrel=1
 pkgdesc="A fast, safe Rust port of gron: make JSON greppable"
 arch=('x86_64' 'aarch64')
@@ -8,7 +8,7 @@ url="https://github.com/GabrielMatozo/gronx"
 license=('MIT')
 makedepends=('cargo')
 source=("https://static.crates.io/crates/$pkgname/$pkgname-$pkgver.crate")
-sha256sums=('3271bf575b79e29234e989e81a08a6d6d1f39455c2af7c741daeeacba7d44332')
+sha256sums=('2919a74274cfa810fb2b34169ba859b2821115edf7e5c8b0eb050802a8447b57')
 
 prepare() {
   cd "$pkgname-$pkgver"
