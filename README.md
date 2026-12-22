@@ -326,17 +326,17 @@ support was added.
 Method: median of 3 runs, warm cache, output to `/dev/null`, on an x86_64
 Linux workstation (12-thread CPU, gnu target, release build with LTO +
 `codegen-units = 1`). RSS is the median of per-run peak RSS, not the maximum.
-Dispersion (min/max) is not reported, so treat small differences as noise. These
-numbers were measured on v0.4.0; the flatten/ungron paths are unchanged in
-v0.4.2. Flattening and ungronning flat JSON arrays:
+Dispersion (min/max) is not reported, so treat small differences as noise.
+Flatten rows are from v0.4.3-dev (streamed input); the ungron row is from
+v0.4.0, unchanged. Flattening and ungronning flat JSON arrays:
 
 | Workload | Command | Median Time | Peak RSS |
 | -------- | ------- | ----------- | -------- |
-| 100,000 items (`0.19 MiB` JSON) | `gronx` (natural sort) | 71 ms | 67.2 MiB |
-| 100,000 items (`0.19 MiB` JSON) | `gronx --no-sort` | 68 ms | 66.5 MiB |
+| 100,000 items (`0.59 MiB` JSON) | `gronx` (natural sort) | 15 ms | 16.9 MiB |
+| 100,000 items (`0.59 MiB` JSON) | `gronx --no-sort` | 14 ms | 16.9 MiB |
 | 100,000 items (`1.61 MiB` gron) | `gronx --ungron` | 38 ms | 15.2 MiB |
-| 1,000,000 items (`1.91 MiB` JSON) | `gronx` (natural sort) | 666 ms | 639.8 MiB |
-| 1,000,000 items (`1.91 MiB` JSON) | `gronx --no-sort` | 643 ms | 639.7 MiB |
+| 1,000,000 items (`1.91 MiB` JSON) | `gronx` (natural sort) | 120 ms | 12.9 MiB |
+| 1,000,000 items (`1.91 MiB` JSON) | `gronx --no-sort` | 120 ms | 12.9 MiB |
 | 1,000,000 items (`17.06 MiB` gron) | `gronx --ungron` | 354 ms | 107.1 MiB |
 
 Reproduce locally:
@@ -353,8 +353,9 @@ $ gronx --ungron /tmp/1m.gron > /dev/null
 document (4M+ statements: nested objects, arrays, unicode, numbers, nulls,
 quoted keys) and reports median wall time and peak RSS over 3 runs (warm-up
 included, output to `/dev/null`). The exact file size and line count are printed
-by the script. Measurements taken on gronx v0.4.0; the flatten path is unchanged
-in v0.4.2. Versions used: gron `dev` (no release tag at measurement time),
+by the script. gronx numbers are from the streamed flatten (v0.4.3-dev); gron and
+fastgron numbers are the earlier v0.4.0 measurements, kept for comparison.
+Versions used: gron `dev` (no release tag at measurement time),
 fastgron 0.7.7. Machine: x86_64 Linux, 12-thread CPU, gnu target.
 
 | Tool | Version | Median Time | Peak RSS | Throughput |
@@ -364,10 +365,12 @@ fastgron 0.7.7. Machine: x86_64 Linux, 12-thread CPU, gnu target.
 | gron (Go) | dev | 11.23 s | 3239 MiB | 6 MiB/s |
 | fastgron (C++) | 0.7.7 | 0.22 s | 140 MiB | 290 MiB/s |
 
-`gronx` is ~6.5× faster than the original `gron` and uses ~3.5× less memory.
-`fastgron` is still much faster because it parses with SIMD and skips gron's
-sorted/escaped semantics; `gronx` trades some raw speed for memory safety without
-`unsafe` in its own code, byte-compatible output, and lower complexity. Reproduce with:
+`gronx` is faster than the original `gron` and uses far less memory; the exact
+ratio against `gron`/`fastgron` on this machine is not re-measured after the
+streamed flatten, so only the gronx rows above are current. `fastgron` is still
+faster because it parses with SIMD and skips gron's sorted/escaped semantics;
+`gronx` trades some raw speed for memory safety without `unsafe` in its own code,
+byte-compatible output, and lower complexity. Reproduce with:
 `python3 benches/bench.py --gron /path/to/gron --fastgron /path/to/fastgron`.
 
 ### How `gronx` compares

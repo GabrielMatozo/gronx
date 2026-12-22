@@ -7,14 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Known limitation
-- **Flatten input memory is not yet streamed.** The CLI still parses the first
-  JSON value into a `serde_json::Value` before flattening, so peak RSS scales
-  with document size (~640 MiB for a 1M-item array). Output is already streamed;
-  only the input tree remains. A streaming visitor would drop this but needs a
-  deeper rewrite (sorted mode must buffer each object, and a streaming visitor
-  cannot replay a consumed stream), so it is deferred. Use `--stream` for
-  line-by-line input when memory matters.
+### Changed
+- **Flatten input is streamed.** The CLI no longer parses the whole document
+  into a `serde_json::Value` before flattening: `gronx::stream::flatten_str`
+  drives the `serde_json` token stream, so peak memory is `O(depth)` instead of
+  scaling with the document. A 1M-item array now peaks at ~13 MiB (was
+  ~640 MiB). A validation pass runs first, so invalid input still produces no
+  partial output. Sorted objects buffer only their own entries (values kept as
+  borrowed `RawValue`), never the whole document. `parse_first_value`/`visit`
+  remain for API compatibility.
 
 ## [0.4.2] - 2026-12-22
 

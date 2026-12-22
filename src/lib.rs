@@ -27,6 +27,7 @@ pub mod filter;
 pub mod flatten;
 pub mod identifier;
 pub mod lexer;
+pub mod stream;
 pub mod token;
 pub mod ungron;
 
@@ -316,6 +317,37 @@ where
     let prefix = vec![Token::new("json", TokenType::Bare)];
     let mut buf = String::new();
     visit(&value, &prefix, cfg.sort, |s| {
+        if filter.is_empty() || filter.matches(s) {
+            buf.clear();
+            write_rendered(s, *cfg, &mut buf)?;
+            emit(&buf)?;
+        }
+        Ok(())
+    })
+    .map_err(map_visit_error)
+}
+
+/// Like [`gron_each_line`], but streams the JSON input instead of parsing it
+/// into a full [`serde_json::Value`] first.
+///
+/// Peak memory is `O(depth)` (plus the longest value and, for sorted objects,
+/// that object's entries) rather than scaling with the document size.
+///
+/// # Errors
+///
+/// Returns `GronxError` with `EXIT_FORM_STATEMENTS` on invalid JSON or
+/// flattening limits, or forwards any error returned by `emit`.
+pub fn gron_each_line_streaming<F>(
+    input: &str,
+    cfg: &Config,
+    filter: &Filter,
+    mut emit: F,
+) -> Result<(), GronxError>
+where
+    F: FnMut(&str) -> Result<(), GronxError>,
+{
+    let mut buf = String::new();
+    crate::stream::flatten_str(input, cfg.sort, &mut |s| {
         if filter.is_empty() || filter.matches(s) {
             buf.clear();
             write_rendered(s, *cfg, &mut buf)?;

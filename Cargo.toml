@@ -15,7 +15,8 @@ categories = ["command-line-utilities", "development-tools", "text-processing"]
 exclude = [".github/", "assets/", "packaging/", "flake.nix"]
 
 [dependencies]
-serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
+serde = "1"
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
 clap = { version = "4", features = ["derive", "env"] }
 clap_complete = { version = "4", optional = true }
 clap_mangen = { version = "0.2", optional = true }

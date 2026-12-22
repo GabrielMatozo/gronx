@@ -19,8 +19,8 @@ use crate::exec;
 use crate::fetch;
 use crate::filter::Filter;
 use crate::{
-    gron_each_line, gron_stream_reader, gron_values_reader_filtered, ungron_reader, Config,
-    GronxError, EXIT_EXEC, EXIT_OK, EXIT_OPEN_FILE, EXIT_READ_INPUT,
+    gron_each_line_streaming, gron_stream_reader, gron_values_reader_filtered, ungron_reader,
+    Config, GronxError, EXIT_EXEC, EXIT_OK, EXIT_OPEN_FILE, EXIT_READ_INPUT,
 };
 
 /// Upper bound for a single input file/stdin read (128 MiB), so a runaway
@@ -444,7 +444,7 @@ pub fn run() -> i32 {
     };
 
     run_streaming(cli.exec.as_deref(), false, |emit| {
-        gron_each_line(&input, &cfg, &filter, |line| emit(line))
+        gron_each_line_streaming(&input, &cfg, &filter, |line| emit(line))
     })
 }
 
