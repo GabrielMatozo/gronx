@@ -19,7 +19,7 @@ serde = "1"
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
 clap = { version = "4", features = ["derive", "env"] }
 clap_complete = { version = "4", optional = true }
-clap_mangen = { version = "0.2", optional = true }
+clap_mangen = { version = "0.3", optional = true }
 regex = { version = "1", optional = true }
 unicode-ident = "1"
 ureq = { version = "2", default-features = false, features = ["tls"], optional = true }
