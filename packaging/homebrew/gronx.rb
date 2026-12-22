@@ -1,8 +1,8 @@
 class Gronx < Formula
   desc "A fast, safe Rust port of gron: make JSON greppable"
   homepage "https://github.com/GabrielMatozo/gronx"
-  url "https://github.com/GabrielMatozo/gronx/archive/refs/tags/v0.4.1.tar.gz"
-  sha256 "0f75404a0b02706dd9fd60321db850e781723dd4bef0b39ac209e38182817111"
+  url "https://github.com/GabrielMatozo/gronx/archive/refs/tags/v0.4.2.tar.gz"
+  sha256 "5a6ff4455ff52c1221c90a424b792519a49c3deb055ea7f6b8f9058df64048e0"
   license "MIT"
   head "https://github.com/GabrielMatozo/gronx.git", branch: "master"
 
