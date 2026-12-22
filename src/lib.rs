@@ -650,6 +650,125 @@ where
     Ok(())
 }
 
+/// Like [`gron_values_reader`], but applies a [`crate::filter::Filter`]:
+/// the path query runs before the value is extracted, and the value filters
+/// (`-F` / `-E`) run on the decoded value.
+///
+/// # Errors
+///
+/// Returns `GronxError` with `EXIT_PARSE_STATEMENTS` on empty/malformed lines.
+///
+/// # Examples
+///
+/// ```
+/// use std::io::Cursor;
+/// use gronx::{gron_values_reader_filtered, filter::Filter};
+///
+/// let filter = Filter::try_new(Some("user"), None, None).unwrap();
+/// let mut out = Vec::new();
+/// gron_values_reader_filtered(
+///     Cursor::new("json.user = \"Tom\";\njson.other = 1;\n"),
+///     &filter,
+///     |v| { out.push(v); Ok(()) },
+/// ).unwrap();
+/// assert_eq!(out, ["Tom"]);
+/// ```
+pub fn gron_values_reader_filtered<R: BufRead, F>(
+    mut reader: R,
+    filter: &crate::filter::Filter,
+    mut emit: F,
+) -> Result<(), GronxError>
+where
+    F: FnMut(String) -> Result<(), GronxError>,
+{
+    let mut raw = Vec::new();
+    let mut is_first = true;
+    while let Some(line) = read_line_limited(&mut reader, &mut raw, EXIT_READ_INPUT, is_first)? {
+        is_first = false;
+        let mut s = crate::lexer::statement_from_string(&line);
+        if s.is_empty() {
+            return Err(GronxError::new(
+                EXIT_PARSE_STATEMENTS,
+                format!("failed to parse '{line}' as gron statement"),
+            ));
+        }
+        // Every line must be an assignment `path = value`; a bare word or a
+        // line without `=` is not a value statement.
+        if !s.iter().any(|t| t.typ == TokenType::Equals) {
+            return Err(GronxError::new(
+                EXIT_PARSE_STATEMENTS,
+                format!("failed to parse '{line}' as gron statement"),
+            ));
+        }
+        // Reject malformed values after `=` (e.g. broken literals or unclosed strings)
+        if s.last().is_some_and(|t| t.typ == TokenType::Error) {
+            return Err(GronxError::new(
+                EXIT_PARSE_STATEMENTS,
+                format!("failed to parse '{line}' as gron statement"),
+            ));
+        }
+        // Path filter applies before the value is extracted.
+        if !filter.path_matches(&s) {
+            continue;
+        }
+        // strip the leading 'json' bare key
+        if s[0].typ == TokenType::Bare && s[0].text == "json" {
+            s.remove(0);
+        }
+        // strip the leftover '.' or '[' (if any)
+        if let Some(first) = s.first() {
+            if first.typ == TokenType::Dot || first.typ == TokenType::LBrace {
+                s.remove(0);
+            }
+        }
+        // after stripping the prefixes the statement must still carry a value;
+        // a bare 'json' word would otherwise leave nothing and panic below
+        if s.is_empty() {
+            return Err(GronxError::new(
+                EXIT_PARSE_STATEMENTS,
+                format!("failed to parse '{line}' as gron statement"),
+            ));
+        }
+        let Some(value) = crate::filter::decoded_value(&s) else {
+            return Err(GronxError::new(
+                EXIT_PARSE_STATEMENTS,
+                format!("failed to parse '{line}' as gron statement"),
+            ));
+        };
+        // Value filters (-F / -E) apply to the decoded value.
+        if !filter.value_matches(value.as_ref()) {
+            continue;
+        }
+        for t in &s {
+            match t.typ {
+                TokenType::Str => {
+                    let text = serde_json::from_str::<String>(&t.text).map_err(|e| {
+                        GronxError::new(
+                            EXIT_PARSE_STATEMENTS,
+                            format!("failed to parse string value in '{line}': {e}"),
+                        )
+                    })?;
+                    emit(text)?;
+                }
+                TokenType::Number => {
+                    serde_json::from_str::<serde_json::Number>(&t.text).map_err(|e| {
+                        GronxError::new(
+                            EXIT_PARSE_STATEMENTS,
+                            format!("invalid number value in '{line}': {e}"),
+                        )
+                    })?;
+                    emit(t.text.clone())?;
+                }
+                TokenType::True | TokenType::False | TokenType::Null => {
+                    emit(t.text.clone())?;
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The `values` action: prints just the scalar values from gron statements
 /// (no quotes, like `jq -r`).
 ///

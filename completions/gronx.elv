@@ -18,14 +18,12 @@ set edit:completion:arg-completer[gronx] = {|@words|
     }
     var completions = [
         &'gronx'= {
-            cand -e 'Execute CMD for each output line, passing the line as the last argument'
-            cand --exec 'Execute CMD for each output line, passing the line as the last argument'
+            cand -e 'Execute CMD for each output line; a {} placeholder is replaced with the line, otherwise the line is passed as the last argument'
+            cand --exec 'Execute CMD for each output line; a {} placeholder is replaced with the line, otherwise the line is passed as the last argument'
             cand -p 'Select only the subtree at PATH (e.g. .user.name, .items[0].id, .. )'
             cand --path 'Select only the subtree at PATH (e.g. .user.name, .items[0].id, .. )'
             cand -F 'Keep only values containing the fixed string FIXED'
             cand --filter 'Keep only values containing the fixed string FIXED'
-            cand -E 'Keep only values matching the regular expression REGEX'
-            cand --regex 'Keep only values matching the regular expression REGEX'
             cand --generate-completion 'Generate shell completion script'
             cand -V 'Print version'
             cand --version 'Print version'

@@ -6,12 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing v* tag to rebuild and attach assets to (e.g. v0.4.0)"
+        description: "Existing vX.Y.Z tag to rebuild and attach assets to (e.g. v0.4.2); must equal the current tag ref"
         required: true
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
@@ -21,10 +21,13 @@ jobs:
   quality:
     name: Quality gate
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
@@ -42,18 +45,32 @@ jobs:
     name: Create GitHub Release
     needs: quality
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - name: Ensure running on a version tag
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+      - name: Validate tag
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
-          case "$TAG" in
-            v*) ;;
-            *)
-              echo "Release must target a v* tag (got $TAG)" >&2
-              exit 1
-              ;;
-          esac
+          set -euo pipefail
+          if [ "$REF_TYPE" != "tag" ]; then
+            echo "release workflow must run on a tag ref (got ref_type=$REF_TYPE)" >&2
+            exit 1
+          fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z0-9.-]+)?$ ]]; then
+            echo "tag must be a semantic version vX.Y.Z[...] (got $TAG)" >&2
+            exit 1
+          fi
+          if [ "$TAG" != "$REF_NAME" ]; then
+            echo "tag input ($TAG) must equal the tag ref name ($REF_NAME)" >&2
+            exit 1
+          fi
       - name: Create release if missing
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -63,12 +80,14 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; reusing it."
           else
-            gh release create "$TAG" --title "$TAG" --generate-notes
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
           fi
 
   upload-assets:
     name: Build ${{ matrix.target }} (completions + man)
     needs: create-release
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -86,6 +105,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
       - uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1
         with:
           bin: gronx
@@ -98,6 +118,8 @@ jobs:
   upload-assets-with-url:
     name: Build ${{ matrix.target }} (with URL feature)
     needs: create-release
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -115,6 +137,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
       - uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1
         with:
           bin: gronx
@@ -135,22 +158,50 @@ jobs:
     steps:
       - name: Install cosign
         uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
-      - name: Generate checksums
+      - name: Generate checksums (explicit archive list)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
+          set -euo pipefail
           mkdir -p dist
           gh release download "$TAG" --dir dist --clobber
           rm -f dist/sha256sums.txt dist/sha256sums.txt.sigstore.json
-          (cd dist && sha256sum gronx-*.tar.gz gronx-*.zip > sha256sums.txt)
+          # The exact 10 archives the release must contain (5 default + 5 -with-url).
+          archives=(
+            "gronx-$TAG-x86_64-unknown-linux-musl.tar.gz"
+            "gronx-$TAG-aarch64-unknown-linux-musl.tar.gz"
+            "gronx-$TAG-x86_64-apple-darwin.tar.gz"
+            "gronx-$TAG-aarch64-apple-darwin.tar.gz"
+            "gronx-$TAG-x86_64-pc-windows-msvc.zip"
+            "gronx-$TAG-x86_64-unknown-linux-musl-with-url.tar.gz"
+            "gronx-$TAG-aarch64-unknown-linux-musl-with-url.tar.gz"
+            "gronx-$TAG-x86_64-apple-darwin-with-url.tar.gz"
+            "gronx-$TAG-aarch64-apple-darwin-with-url.tar.gz"
+            "gronx-$TAG-x86_64-pc-windows-msvc-with-url.zip"
+          )
+          for a in "${archives[@]}"; do
+            if [ ! -f "dist/$a" ]; then
+              echo "missing release archive: $a" >&2
+              exit 1
+            fi
+          done
+          (cd dist && sha256sum "${archives[@]}" > sha256sums.txt)
           cat dist/sha256sums.txt
       - name: Sign checksums with cosign (keyless OIDC)
         run: |
           cosign sign-blob --yes \
             --bundle dist/sha256sums.txt.sigstore.json \
             dist/sha256sums.txt
+      - name: Verify signature against the exact tag identity
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          cosign verify-blob dist/sha256sums.txt \
+            --bundle dist/sha256sums.txt.sigstore.json \
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/tags/${TAG}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
       - name: Upload checksums and signature
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

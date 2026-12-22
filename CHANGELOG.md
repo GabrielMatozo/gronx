@@ -7,6 +7,81 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-22
+
+### Added
+- **`-p`/`--path` matcher is now iterative with a segment cap.** Deep path
+  queries no longer recurse and overflow the stack; path selection is bounded
+  by a query-length limit and fails cleanly.
+- **`--stream`, `--values`, and `--ungron` accept URL input** (behind the
+  `url` feature), matching `gronx https://…`.
+- **`gronx-validate --schema FILE`** now accepts the schema before/after the
+  data argument (any option order) and validates a single JSON document.
+- **`scripts/install-shell-support.sh --all`** installs completions and the man
+  page in one step; flags can be combined in any order, conflicting
+  `--man`/`--completions` are rejected; `MANPATH` is considered only in
+  system mode (first absolute component).
+- **`gronx --exec` `{}` placeholder** — when `CMD` contains `{}` the line is
+  substituted in place; otherwise the line is appended as an argument.
+
+### Fixed
+- **SSRF hardening:** the URL guard now revalidates the resolved address on
+  **every redirect hop** (not just the first), rejects non-http(s) redirects
+  and https→http downgrades, and blocks a broad set of private/reserved
+  ranges — IPv4 (`10/8`, `172.16/12`, `192.168/16`, `127/8`, `169.254/16`,
+  `100.64/10`, `0/8`, `192.0.0/24`, `192.0.2/24`, `198.18/15`,
+  `198.51.100/24`, `203.0.113/24`, multicast `224/4`, `240/4`), IPv6 (`::1`,
+  `::`, `fc00::/7`, `fe80::/10`, `fec0::/10`, `ff00::/8`, `2001:db8::/32`),
+  and IPv4-mapped IPv6 (`::ffff:0:0/96`, checked with the IPv4 rules). A
+  malicious DNS-rebinding / TOCTOU gap from `ureq` 2.x remains documented as a
+  known limitation.
+- **Input size cap:** file and stdin input is bounded to **128 MiB**;
+  oversized input fails cleanly instead of buffering unbounded data.
+- **`-E`/`--regex` gating:** the flag is now hidden from `--help`, the man
+  page, and shell completions unless the `regex` feature is enabled. Default
+  builds and archives no longer advertise `-E`.
+- **`--values` line validation:** each input line is validated; malformed
+  lines fail cleanly. `-p`/`-F`/`-E` are accepted; `-p` filters statements by
+  path before values are extracted, `-F`/`-E` match decoded values.
+- **`gronx-validate` strict jq:** trailing garbage and multiple JSON documents
+  are rejected (exactly one document accepted).
+- **`gronx-to-toml`:** arrays mixing objects and scalars are rejected with
+  exit 3; heterogeneous scalar arrays (TOML 1.0) are accepted; unicode/emoji
+  keys/values and empty arrays are valid; invalid input reports a clear error
+  instead of a Python traceback.
+- **`gronx-to-csv`:** `[]` and `[{}]` produce empty output; heterogeneous `-a`
+  records are projected onto the union of keys (missing keys become empty
+  fields); parse/validation errors are reported cleanly. Values starting with
+  `=`, `+`, `-`, or `@` may be interpreted as formulas by spreadsheets — the
+  script does not sanitize.
+- **`gronx-to-yaml`:** now requires `python3` + `pyyaml` only (no `jq @yaml`
+  dependency).
+- **Wrapper scripts:** print `--help` before resolving dependencies/options,
+  so help is always available regardless of argument order.
+- **`update-packaging.sh`:** validates the version format and resets the Arch
+  `pkgrel`.
+- **`cargo binstall`:** on glibc Linux (`x86_64`/`aarch64`) the `gnu` target is
+  overridden to the static `musl` release asset.
+- **Release workflow:** top-level `permissions: contents: read`, all checkouts
+  use `persist-credentials: false`, the `create-release` job validates the tag
+  (ref is a tag matching `^vX.Y.Z`) and uses `--verify-tag`, the checksum job
+  lists the exact 10 archives and fails if any is missing, and `cosign
+  verify-blob` runs **before** upload with the exact tag as certificate
+  identity.
+- **CI:** the compatibility corpus verifies the upstream `gron` tarball against
+  a pinned SHA-256 before extraction.
+- **Docs:** README size/robustness/compatibility sections corrected
+  (prebuilt musl ~1.2 MiB, compressed archives ~0.6/2.0 MiB, per-hop SSRF
+  revalidation, no absolute "must not crash" claim).
+- **`--exec` rejects unclosed quotes and a trailing backslash** instead of
+  silently swallowing the rest of the command and running something else.
+- **Metadata and CI:** `homepage` added; third keyword and extra categories for
+  crates.io; `SECURITY.md`; Dependabot for Cargo and GitHub Actions; CI jobs for
+  line coverage (`cargo llvm-cov`), `cargo audit`, MSRV with all features, and a
+  drift check that regenerates completions/man and fails if they differ.
+- **Corpus:** new fixtures for duplicate keys, number lexemes (`1E5`, `1e+5`,
+  `-0`, big integers), reserved-word/unquoted keys, and wide-object ordering.
+
 ## [0.4.1] - 2026-12-20
 
 ### Fixed
@@ -15,8 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Wrapper scripts**: `gronx-to-csv` now accepts JSON on stdin or as a file
   argument, emits the `-a` header once, quotes fields as CSV, and JSON-encodes
   nested values instead of failing; `gronx-to-toml` keeps the full key prefix
-  for nested tables, rejects `null` and mixed arrays with a clear exit 3
-  instead of invalid TOML or a traceback; `gronx-jq` splits `path = value;` on
+  for nested tables; `gronx-jq` splits `path = value;` on
   the first ` = ` only, so values or keys containing ` = ` parse correctly.
 - **`filter` feature alias** now actually enables regex support
   (`filter = ["regex"]`) instead of compiling an unused dependency.
@@ -26,9 +100,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Release workflow**: `-with-url` archives and checksums are built on tag
   push too (no manual `workflow_dispatch` needed); checksum signing only runs
   when both archive sets succeed; third-party actions are pinned by commit SHA.
-- `make man/gronx.1` no longer hides `cargo build` errors, and the default
-  build's `--help` no longer advertises URL examples or flags that need
-  optional features.
+- `make man/gronx.1` no longer hides `cargo build` errors. *(Note: the 0.4.1
+  default build's `--help` still advertised flags that need optional features;
+  that gating landed in 0.4.2. Tag `v0.4.1` also ships pre-refresh packaging
+  metadata (0.4.0); it is superseded by 0.4.2 and the tag is not moved.)*
 - **Packaging sources are excluded from the published crate** (`packaging/`,
   `flake.nix`), so a crates.io release can never ship stale version/hash
   metadata for package managers.

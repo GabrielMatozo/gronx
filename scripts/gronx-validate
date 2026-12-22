@@ -1,56 +1,153 @@
 #!/usr/bin/env bash
-# gronx-validate — validate JSON (syntax) or JSON Schema, using gronx + jq.
+# gronx-validate — validate JSON (strict syntax via jq) or JSON Schema.
 #
-# Syntax check:
+# Syntax check (requires jq): accepts exactly one JSON document; trailing
+# garbage and multiple documents are rejected.
 #   cat bad.json | gronx-validate
 #   gronx-validate file.json
 #
-# JSON Schema check (requires `check-jsonschema`):
+# JSON Schema check (requires check-jsonschema):
 #   gronx-validate --schema schema.json data.json
+#   gronx-validate -s schema.json
 #
 # Options:
-#   -h, --help             show this help and exit
-#   -s, --schema FILE      validate DATA against a JSON Schema FILE
+#   -h, --help            show this help and exit
+#   -s, --schema FILE     validate DATA against a JSON Schema FILE
+#                         (FILE form also accepted as --schema=FILE)
+#   data file is optional; `-` or no file means stdin
 #
-# Exit: 0 valid, 1 invalid, 2+ tool error.
+# Requires: jq (syntax check); check-jsonschema (schema check).
+# Exit: 0 valid, 1 invalid, 2 tool/usage error.
 set -euo pipefail
 
 usage() {
-    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+    cat <<'EOF'
+gronx-validate — validate JSON (strict syntax via jq) or JSON Schema.
+
+Syntax check (requires jq; exactly one JSON document — trailing garbage
+and multiple documents are rejected):
+  cat bad.json | gronx-validate
+  gronx-validate file.json
+
+JSON Schema check (requires check-jsonschema):
+  gronx-validate --schema schema.json data.json
+  gronx-validate -s schema.json   # data from stdin
+
+Options:
+  -h, --help           show this help and exit
+  -s, --schema FILE    validate DATA against a JSON Schema FILE
+                       (also accepted as --schema=FILE)
+                       DATA may be omitted or `-` for stdin; the schema
+                       flag works before or after the data file.
+
+Requires: jq for syntax checks; check-jsonschema for --schema.
+Exit codes: 0 valid, 1 invalid, 2 tool/usage error.
+EOF
     exit "${1:-0}"
 }
 
-if ! command -v gronx >/dev/null 2>&1; then
-    echo "gronx-validate: gronx not found (install: cargo install gronx --locked)" >&2
-    exit 1
-fi
-
 schema=""
-case "${1:-}" in
-    -h|--help) usage 0 ;;
-    -s|--schema) schema="$2"; shift 2 ;;
-esac
+data_file="-"
+have_data=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -h|--help) usage 0 ;;
+        -s|--schema)
+            if [ "$#" -lt 2 ]; then
+                echo "gronx-validate: -s/--schema requires a FILE argument" >&2
+                exit 2
+            fi
+            schema="$2"; shift 2
+            ;;
+        --schema=*)
+            schema="${1#--schema=}"; shift
+            ;;
+        --)
+            shift
+            while [ "$#" -gt 0 ]; do
+                if [ "$have_data" -eq 1 ]; then
+                    echo "gronx-validate: unexpected argument '$1'" >&2
+                    exit 2
+                fi
+                data_file="$1"; have_data=1; shift
+            done
+            ;;
+        -*)
+            echo "gronx-validate: unknown option '$1' (try --help)" >&2
+            exit 2
+            ;;
+        *)
+            if [ "$have_data" -eq 1 ]; then
+                echo "gronx-validate: unexpected argument '$1' (expected one data file)" >&2
+                exit 2
+            fi
+            data_file="$1"; have_data=1; shift
+            ;;
+    esac
+done
 
-data_file="${1:--}"
-
-if [ -n "$schema" ]; then
-    # Full JSON Schema validation via check-jsonschema if available, else jq structural.
-    if command -v check-jsonschema >/dev/null 2>&1; then
-        if [ "$data_file" = "-" ]; then
-            tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
-            cat >"$tmp"
-            exec check-jsonschema --schemafile "$schema" "$tmp"
-        fi
-        exec check-jsonschema --schemafile "$schema" "$data_file"
-    fi
-    echo "gronx-validate: --schema requires 'check-jsonschema' (pip install check-jsonschema)" >&2
+if ! command -v jq >/dev/null 2>&1; then
+    echo "gronx-validate: jq not found (install jq)" >&2
     exit 2
 fi
 
-# Syntax validation: flatten must succeed without error.
-if [ "$data_file" = "-" ]; then
-    gronx - >/dev/null || { echo "gronx-validate: invalid JSON" >&2; exit 1; }
-else
-    gronx "$data_file" >/dev/null || { echo "gronx-validate: invalid JSON" >&2; exit 1; }
+if [ -n "$schema" ]; then
+    if ! command -v check-jsonschema >/dev/null 2>&1; then
+        echo "gronx-validate: --schema requires 'check-jsonschema' (pip install check-jsonschema)" >&2
+        exit 2
+    fi
+    if [ ! -f "$schema" ]; then
+        echo "gronx-validate: schema file not found: $schema" >&2
+        exit 2
+    fi
+    rc=0
+    if [ "$data_file" = "-" ]; then
+        tmp="$(mktemp)"
+        trap 'rm -f "$tmp"' EXIT
+        cat >"$tmp"
+        check-jsonschema --schemafile "$schema" "$tmp" || rc=$?
+    else
+        if [ ! -f "$data_file" ]; then
+            echo "gronx-validate: data file not found: $data_file" >&2
+            exit 2
+        fi
+        check-jsonschema --schemafile "$schema" "$data_file" || rc=$?
+    fi
+    case "$rc" in
+        0) exit 0 ;;
+        1) exit 1 ;;
+        *) echo "gronx-validate: check-jsonschema error (exit $rc)" >&2; exit 2 ;;
+    esac
 fi
-echo "valid JSON"
+
+# Strict syntax check: exactly one JSON document. jq -s slurps all
+# documents; length==1 rejects empty input and multi-doc streams, and
+# a parse failure surfaces as jq's own exit code.
+jq_rc=0
+if [ "$data_file" = "-" ]; then
+    tmp="$(mktemp)"
+    trap 'rm -f "$tmp"' EXIT
+    cat >"$tmp"
+    jq -s -e 'length == 1' "$tmp" >/dev/null || jq_rc=$?
+else
+    if [ ! -f "$data_file" ]; then
+        echo "gronx-validate: data file not found: $data_file" >&2
+        exit 2
+    fi
+    jq -s -e 'length == 1' "$data_file" >/dev/null || jq_rc=$?
+fi
+
+case "$jq_rc" in
+    0)
+        echo "valid JSON"
+        exit 0
+        ;;
+    1|5)
+        echo "gronx-validate: invalid JSON" >&2
+        exit 1
+        ;;
+    *)
+        echo "gronx-validate: jq error (exit $jq_rc)" >&2
+        exit 2
+        ;;
+esac

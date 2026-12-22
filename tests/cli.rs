@@ -1250,7 +1250,10 @@ fn given_ipv4_mapped_ipv6_when_fetched_then_blocked() {
         .expect("gronx should run");
     assert_eq!(output.status.code(), Some(4));
     let err = String::from_utf8_lossy(&output.stderr);
-    assert!(err.contains("SSRF blocked") && err.contains("private IP"));
+    assert!(
+        err.contains("SSRF blocked") && (err.contains("loopback") || err.contains("private IP")),
+        "unexpected stderr: {err}"
+    );
 }
 
 #[test]

@@ -1,66 +1,118 @@
 #!/usr/bin/env bash
-# gronx-to-yaml — convert JSON into YAML using gronx + jq (or python3).
+# gronx-to-yaml — convert JSON into YAML using gronx + python3 + PyYAML.
 #
-# Reconstructs the JSON with `gronx -u`, then renders it as YAML. Prefers
-# jq's `@yaml` emitter (jq >= 1.7); if that is unavailable it falls back to
-# python3's `yaml` module. Nested objects and arrays are preserved.
+# Reconstructs the JSON with `gronx -u`, then python3's PyYAML renders it.
+# Nested objects and arrays are preserved; Unicode passes through as raw
+# UTF-8 (allow_unicode).
 #
 # Usage:
 #   cat data.json | gronx-to-yaml
-#   gronx-to-yaml file.json
-#   gronx-to-yaml https://api.example.com/data.json
+#   gronx-to-yaml data.json
+#   gronx-to-yaml -p https://api.example.com/data.json
 #
 # Options:
-#   -h, --help    show this help and exit
-#   -p, --pretty  pretty-print multi-line YAML (default is compact)
+#   -h, --help      show this help and exit
+#   -p, --pretty    block-style YAML (default is compact flow style);
+#                   accepted in any argument position
+#   --              stop wrapper option parsing; remaining args go to gronx
 #
-# Requires: gronx and at least one of jq (>=1.7) or python3+pyyaml.
-# Exit codes: 1 missing deps; 2 no YAML emitter available.
+# Requires: gronx, python3 and PyYAML on PATH.
+# Exit codes: 0 ok; 1 missing deps; 2 unknown wrapper option;
+#             3 input is not valid JSON.
 set -euo pipefail
 
 usage() {
-    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+    cat <<'EOF'
+gronx-to-yaml — convert JSON into YAML using gronx + python3 + PyYAML.
+
+Usage:
+  cat data.json | gronx-to-yaml
+  gronx-to-yaml data.json
+  gronx-to-yaml -p https://api.example.com/data.json
+
+Options:
+  -h, --help      show this help and exit
+  -p, --pretty    block-style YAML (default is compact flow style)
+  --              stop wrapper option parsing; remaining args go to gronx
+
+Notes:
+  URL input requires gronx built with the `url` feature.
+
+Requires: gronx, python3 and PyYAML on PATH.
+Exit codes: 0 ok; 1 missing deps; 2 unknown wrapper option;
+            3 input is not valid JSON.
+EOF
     exit "${1:-0}"
 }
 
 pretty=0
-case "${1:-}" in
-    -h|--help) usage 0 ;;
-    -p|--pretty) pretty=1; shift ;;
-esac
+gronx_args=()
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -h|--help) usage 0 ;;
+        -p|--pretty) pretty=1; shift ;;
+        --)
+            shift
+            while [ "$#" -gt 0 ]; do
+                gronx_args+=("$1"); shift
+            done
+            break
+            ;;
+        -*)
+            echo "gronx-to-yaml: unknown option '$1' (try --help)" >&2
+            exit 2
+            ;;
+        *)
+            gronx_args+=("$1"); shift
+            ;;
+    esac
+done
 
 if ! command -v gronx >/dev/null 2>&1; then
     echo "gronx-to-yaml: gronx not found (install: cargo install gronx --locked)" >&2
     exit 1
 fi
-
-# Strategy: jq @yaml if available, else python3 + yaml.
-# First round-trip raw JSON -> gronx assignments -> rebuilt JSON (supports
-# -p/-F/-E filtering, then -u reconstructs the surviving subset).
-if command -v jq >/dev/null 2>&1 && jq -n 'try (1 | @yaml) catch null' 2>/dev/null | grep -q 1; then
-    if [ "$pretty" -eq 1 ]; then
-        gronx "$@" | gronx -u | jq -r '@yaml'
-    else
-        gronx "$@" | gronx -u | jq -r '. | @yaml'
-    fi
-    exit 0
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "gronx-to-yaml: python3 not found" >&2
+    exit 1
+fi
+if ! python3 -c 'import yaml' >/dev/null 2>&1; then
+    echo "gronx-to-yaml: PyYAML not found (install: pip install pyyaml)" >&2
+    exit 1
 fi
 
-if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
-    export GRONX_TO_YAML_PRETTY="$pretty"
-    gronx "$@" | gronx -u | python3 -c '
-import json, os, sys
+# Stage into a temp dir: gronx runs first; on failure we exit with its code
+# and python never runs.
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "$tmpdir"' EXIT
+
+gronx "${gronx_args[@]}" >"$tmpdir/gron" || exit $?
+gronx -u <"$tmpdir/gron" >"$tmpdir/json" || exit $?
+
+python3 - "$pretty" "$tmpdir/json" <<'PY'
+import json
+import sys
+
+pretty = sys.argv[1] == "1"
 try:
     import yaml
 except ImportError:
-    sys.exit(2)
-data = json.load(sys.stdin)
-pretty = os.environ.get("GRONX_TO_YAML_PRETTY") == "1"
-yaml.safe_dump(data, sys.stdout, sort_keys=False,
-               default_flow_style=(not pretty))
-'
-    exit 0
-fi
+    sys.stderr.write("gronx-to-yaml: PyYAML not found (install: pip install pyyaml)\n")
+    sys.exit(1)
 
-echo "gronx-to-yaml: no YAML emitter found (need jq >= 1.7 or python3+pyyaml)" >&2
-exit 2
+try:
+    with open(sys.argv[2], encoding="utf-8") as f:
+        data = json.load(f)
+except (json.JSONDecodeError, EOFError, ValueError) as e:
+    sys.stderr.write("gronx-to-yaml: invalid JSON: %s\n" % e)
+    sys.exit(3)
+
+sys.stdout.write(
+    yaml.safe_dump(
+        data,
+        sort_keys=False,
+        default_flow_style=not pretty,
+        allow_unicode=True,
+    )
+)
+PY

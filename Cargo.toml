@@ -1,6 +1,6 @@
 [package]
 name = "gronx"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2021"
 rust-version = "1.85"
 description = "A Rust port of gron: flatten JSON (from a file or stdin) into greppable assignments and rebuild it with --ungron"
@@ -8,9 +8,10 @@ license = "MIT"
 authors = ["GabrielMatozo"]
 readme = "README.md"
 repository = "https://github.com/GabrielMatozo/gronx"
+homepage = "https://github.com/GabrielMatozo/gronx"
 documentation = "https://docs.rs/gronx"
-keywords = ["json", "cli", "gron", "grep"]
-categories = ["command-line-utilities"]
+keywords = ["json", "cli", "gron", "grep", "flatten"]
+categories = ["command-line-utilities", "development-tools", "text-processing"]
 exclude = [".github/", "assets/", "packaging/", "flake.nix"]
 
 [dependencies]
@@ -21,10 +22,11 @@ clap_mangen = { version = "0.2", optional = true }
 regex = { version = "1", optional = true }
 unicode-ident = "1"
 ureq = { version = "2", default-features = false, features = ["tls"], optional = true }
+url = { version = "2", optional = true }
 
 [features]
 default = []
-url = ["dep:ureq"]
+url = ["dep:ureq", "dep:url"]
 regex = ["dep:regex"]
 filter = ["regex"]
 completions = ["dep:clap_complete"]
@@ -44,3 +46,13 @@ pkg-fmt = "tgz"
 [package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
 pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.zip"
 pkg-fmt = "zip"
+
+# cargo-binstall only matches "unknown-linux-gnu" targets and skips plain ".tar.gz",
+# so point those overrides at the musl assets shipped in releases.
+[package.metadata.binstall.overrides.x86_64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-x86_64-unknown-linux-musl.tar.gz"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.aarch64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-aarch64-unknown-linux-musl.tar.gz"
+pkg-fmt = "tgz"

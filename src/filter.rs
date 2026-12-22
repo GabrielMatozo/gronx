@@ -15,9 +15,14 @@
 use crate::flatten::Statement;
 use crate::token::{Token, TokenType};
 use crate::GronxError;
+use std::borrow::Cow;
 
 #[cfg(feature = "regex")]
 use regex::Regex;
+
+/// Maximum number of segments a path query may contain, so a pathological
+/// query cannot blow up matching time or memory.
+const MAX_QUERY_SEGMENTS: usize = 4096;
 
 /// One concrete path segment (a key or an array index).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,9 +49,12 @@ pub struct PathQuery {
 impl PathQuery {
     /// Parses a path query string into segments.
     ///
+    /// `"."` (the root) is accepted and matches every statement; `""` is not.
+    ///
     /// # Errors
     ///
-    /// Returns an error on an empty query or an unclosed `[`.
+    /// Returns an error on an empty query, an unclosed `[`, a malformed quoted
+    /// key, or more than 4096 segments.
     pub fn parse(input: &str) -> Result<Self, String> {
         let bytes = input.as_bytes();
         let mut segments = Vec::new();
@@ -60,7 +68,7 @@ impl PathQuery {
 
         while i < n {
             if input[i..].starts_with("..") {
-                segments.push(QuerySeg::Wild);
+                push_seg(&mut segments, QuerySeg::Wild, input)?;
                 i += 2;
                 continue;
             }
@@ -77,9 +85,23 @@ impl PathQuery {
                     let idx: usize = inner.parse().map_err(|_| {
                         format!("invalid array index '{inner}' in path query '{input}'")
                     })?;
-                    segments.push(QuerySeg::Exact(PathSeg::Index(idx)));
+                    push_seg(&mut segments, QuerySeg::Exact(PathSeg::Index(idx)), input)?;
                 } else {
-                    segments.push(QuerySeg::Exact(PathSeg::Key(unquote(inner))));
+                    // A quoted key must be a valid JSON string; a bare word is
+                    // taken verbatim.
+                    let key = if inner.starts_with('"') {
+                        if inner.len() < 2 || !inner.ends_with('"') {
+                            return Err(format!(
+                                "invalid quoted key '{inner}' in path query '{input}'"
+                            ));
+                        }
+                        serde_json::from_str::<String>(inner).map_err(|e| {
+                            format!("invalid quoted key '{inner}' in path query '{input}': {e}")
+                        })?
+                    } else {
+                        inner.to_string()
+                    };
+                    push_seg(&mut segments, QuerySeg::Exact(PathSeg::Key(key)), input)?;
                 }
                 i = i + rel + 2; // past the closing ']'
                 continue;
@@ -91,15 +113,34 @@ impl PathQuery {
             }
             let word = &input[start..i];
             if !word.is_empty() {
-                segments.push(QuerySeg::Exact(PathSeg::Key(word.to_string())));
+                push_seg(
+                    &mut segments,
+                    QuerySeg::Exact(PathSeg::Key(word.to_string())),
+                    input,
+                )?;
             }
         }
 
         if segments.is_empty() {
+            // "." means the root: an empty query matches every statement.
+            if input == "." {
+                return Ok(PathQuery { segments });
+            }
             return Err(format!("empty path query '{input}'"));
         }
         Ok(PathQuery { segments })
     }
+}
+
+/// Pushes a segment, enforcing the `MAX_QUERY_SEGMENTS` cap with a clear error.
+fn push_seg(segments: &mut Vec<QuerySeg>, seg: QuerySeg, input: &str) -> Result<(), String> {
+    if segments.len() >= MAX_QUERY_SEGMENTS {
+        return Err(format!(
+            "path query '{input}' exceeds {MAX_QUERY_SEGMENTS} segments"
+        ));
+    }
+    segments.push(seg);
+    Ok(())
 }
 
 /// Strips surrounding quotes from a quoted key (e.g. `"User-Agent"` → `User-Agent`).
@@ -161,23 +202,33 @@ pub fn statement_segments(s: &[Token]) -> Vec<PathSeg> {
 
 /// Returns true if the query matches the *prefix* of `path` (so the whole
 /// subtree under the queried path is kept). `..` matches zero or more levels.
+///
+/// Iterative DP: a recursive matcher overflows the stack on long wildcard
+/// queries (e.g. 50k `..` segments). `dp[j]` = "query[0..] matches path[j..]",
+/// filled bottom-up so each step only reads the next cell.
 fn match_prefix(q: &[QuerySeg], path: &[PathSeg]) -> bool {
-    match q.split_first() {
-        None => true, // query fully consumed → prefix matched
-        Some((seg, rest)) => match seg {
-            QuerySeg::Wild => {
-                // match zero more path levels, or consume one and keep trying
-                match_prefix(rest, path) || (!path.is_empty() && match_prefix(q, &path[1..]))
-            }
-            QuerySeg::Exact(e) => {
-                if path.first() == Some(e) {
-                    match_prefix(rest, &path[1..])
-                } else {
-                    false
-                }
-            }
-        },
+    if q.is_empty() {
+        return true;
     }
+    // Two-row DP: prev = dp for rest of query, cur = dp for current query segment.
+    // prev[j] = "q[i+1..] matches path[j..]"
+    // cur[j]  = "q[i..]   matches path[j..]"
+    let mut prev = vec![true; path.len() + 1]; // empty tail matches anything
+    let mut cur = vec![false; path.len() + 1];
+    for seg in q.iter().rev() {
+        // Empty remaining path for this segment: Wild matches if rest matches empty.
+        cur[path.len()] = matches!(seg, QuerySeg::Wild) && prev[path.len()];
+        // Compute cur from prev. Iterate right-to-left so cur[j+1] (same row) is ready.
+        for j in (0..path.len()).rev() {
+            cur[j] = match seg {
+                QuerySeg::Wild => prev[j] || cur[j + 1], // skip level, or consume one
+                QuerySeg::Exact(e) => path[j] == *e && prev[j + 1],
+            };
+        }
+        // Swap for next iteration.
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[0]
 }
 
 /// Filters a batch of statements in place by path, fixed string and regex.
@@ -262,70 +313,63 @@ impl Filter {
         true
     }
 
+    /// Returns true if this statement's path matches the configured path query.
+    ///
+    /// A statement with no path filter always matches. Exposed so callers can
+    /// apply the path part alone (e.g. the `--values` reader).
+    #[must_use]
+    pub fn path_matches(&self, s: &[Token]) -> bool {
+        match &self.path {
+            Some(q) => match_prefix(&q.segments, &statement_segments(s)),
+            None => true,
+        }
+    }
+
     /// Returns true if this statement should be kept.
     #[must_use]
     pub fn matches(&self, s: &[Token]) -> bool {
-        if let Some(q) = &self.path {
-            let segs = statement_segments(s);
-            if !match_prefix(&q.segments, &segs) {
-                return false;
-            }
+        if !self.path_matches(s) {
+            return false;
         }
-        if let Some(f) = &self.fixed {
-            if let Some(v) = statement_value(s) {
-                if !v.contains(f.as_str()) {
-                    return false;
-                }
-            } else {
-                return false;
-            }
-        }
-        #[cfg(feature = "regex")]
-        if let Some(re) = &self.regex {
-            if let Some(v) = statement_value(s) {
-                if !re.is_match(v) {
-                    return false;
-                }
-            } else {
-                return false;
-            }
-        }
-        true
+        self.value_passes(s)
     }
 
     /// Returns true if this statement should be kept in stream mode.
     ///
     /// In stream mode, each JSON object is wrapped in `json[i]` (e.g. `json[0].a`).
-    /// This method skips the leading array index when matching path queries,
-    /// so `.a` matches `json[0].a`, `json[1].a`, etc.
+    /// The leading synthetic index is skipped when matching, so `.a` matches
+    /// `json[0].a`; a query that includes the index (`.[0].a`) matches too.
     #[must_use]
     pub fn matches_stream(&self, s: &[Token]) -> bool {
         if let Some(q) = &self.path {
-            let mut segs = statement_segments(s);
-            // In stream mode, skip the leading array index (json[0], json[1], ...)
-            if !segs.is_empty() && matches!(segs[0], PathSeg::Index(_)) {
-                segs.remove(0);
+            let segs = statement_segments(s);
+            let mut skipped = segs.clone();
+            if !skipped.is_empty() && matches!(skipped[0], PathSeg::Index(_)) {
+                skipped.remove(0);
             }
-            if !match_prefix(&q.segments, &segs) {
+            if !match_prefix(&q.segments, &segs) && !match_prefix(&q.segments, &skipped) {
                 return false;
             }
         }
+        self.value_passes(s)
+    }
+
+    /// Applies the `-F`/`-E` value filters to a statement's value.
+    ///
+    /// String values are matched after JSON decoding, so `"ada"` matches a
+    /// raw `"\"ada\""` value without the quotes getting in the way.
+    fn value_passes(&self, s: &[Token]) -> bool {
+        let Some(value) = decoded_value(s) else {
+            return false;
+        };
         if let Some(f) = &self.fixed {
-            if let Some(v) = statement_value(s) {
-                if !v.contains(f.as_str()) {
-                    return false;
-                }
-            } else {
+            if !value.contains(f.as_str()) {
                 return false;
             }
         }
         #[cfg(feature = "regex")]
         if let Some(re) = &self.regex {
-            if let Some(v) = statement_value(s) {
-                if !re.is_match(v) {
-                    return false;
-                }
-            } else {
+            if !re.is_match(value.as_ref()) {
                 return false;
             }
         }
@@ -349,12 +393,21 @@ impl Filter {
     }
 }
 
-/// Returns the raw value text of a statement (the value token before `;`).
-fn statement_value(s: &[Token]) -> Option<&str> {
-    s.iter()
-        .rev()
-        .find(|t| t.is_value())
-        .map(|t| t.text.as_str())
+/// Returns the statement's value with string values JSON-decoded.
+///
+/// `"ada"` becomes `ada`, numbers/bools/null stay as written. `None` when the
+/// statement carries no value token (e.g. a bare `json = ;` fragment).
+#[must_use]
+pub fn decoded_value(s: &[Token]) -> Option<Cow<'_, str>> {
+    let t = s.iter().rev().find(|t| t.is_value())?;
+    if t.typ == TokenType::Str {
+        match serde_json::from_str::<String>(&t.text) {
+            Ok(decoded) => Some(Cow::Owned(decoded)),
+            Err(_) => Some(Cow::Borrowed(&t.text)),
+        }
+    } else {
+        Some(Cow::Borrowed(&t.text))
+    }
 }
 
 #[cfg(test)]
@@ -463,5 +516,108 @@ mod tests {
         // A path-only statement `json = {};` has no scalar value → dropped by -F
         let f = Filter::try_new(None, Some("ada"), None).unwrap();
         assert!(!f.matches(&statement_from_string("json = {};")));
+    }
+
+    #[test]
+    fn root_dot_matches_everything() {
+        let q = PathQuery::parse(".").unwrap();
+        assert!(match_prefix(&q.segments, &[]));
+        assert!(match_prefix(
+            &q.segments,
+            &[PathSeg::Key("a".into()), PathSeg::Index(0)]
+        ));
+        assert!(PathQuery::parse("").is_err());
+    }
+
+    #[test]
+    fn unclosed_or_malformed_brackets_are_errors() {
+        assert!(PathQuery::parse("[unclosed").is_err());
+        assert!(PathQuery::parse("[\"a]").is_err()); // unterminated quoted key
+        assert!(PathQuery::parse("[\"a\"x]").is_err()); // trailing junk inside quotes
+        assert!(PathQuery::parse("[\"a\"]").is_ok());
+        assert!(PathQuery::parse(".items[0]").is_ok());
+    }
+
+    #[test]
+    fn many_wildcards_do_not_overflow_stack() {
+        // 50k `..` segments: a recursive matcher would blow the stack here.
+        let q: Vec<QuerySeg> = vec![QuerySeg::Wild; 50_000];
+        let path = vec![PathSeg::Key("a".into()), PathSeg::Index(2)];
+        assert!(match_prefix(&q, &path));
+        let path: Vec<PathSeg> = (0..10_000).map(PathSeg::Index).collect();
+        assert!(match_prefix(&q, &path));
+    }
+
+    #[test]
+    fn dp_matches_recursive_reference() {
+        // Reference recursive matcher, kept tiny and obviously correct.
+        fn rec(q: &[QuerySeg], path: &[PathSeg]) -> bool {
+            match q.split_first() {
+                None => true,
+                Some((seg, rest)) => match seg {
+                    QuerySeg::Wild => rec(rest, path) || (!path.is_empty() && rec(q, &path[1..])),
+                    QuerySeg::Exact(e) => path.first() == Some(e) && rec(rest, &path[1..]),
+                },
+            }
+        }
+        let cases: Vec<(Vec<QuerySeg>, Vec<PathSeg>)> = vec![
+            (vec![], vec![]),
+            (vec![], vec![PathSeg::Key("a".into())]),
+            (vec![QuerySeg::Exact(PathSeg::Key("a".into()))], vec![]),
+            (
+                vec![QuerySeg::Exact(PathSeg::Key("a".into()))],
+                vec![PathSeg::Key("a".into())],
+            ),
+            (
+                vec![QuerySeg::Exact(PathSeg::Index(1))],
+                vec![PathSeg::Index(1), PathSeg::Key("x".into())],
+            ),
+            (vec![QuerySeg::Wild], vec![]),
+            (
+                vec![QuerySeg::Wild, QuerySeg::Wild],
+                vec![PathSeg::Index(0)],
+            ),
+            (
+                vec![QuerySeg::Wild, QuerySeg::Exact(PathSeg::Key("a".into()))],
+                vec![PathSeg::Key("b".into()), PathSeg::Key("a".into())],
+            ),
+            (
+                vec![QuerySeg::Exact(PathSeg::Key("a".into())), QuerySeg::Wild],
+                vec![PathSeg::Key("a".into()), PathSeg::Index(3)],
+            ),
+        ];
+        for (q, path) in cases {
+            assert_eq!(match_prefix(&q, &path), rec(&q, &path), "{q:?} vs {path:?}");
+        }
+    }
+
+    #[test]
+    fn stream_mode_accepts_index_and_index_less_queries() {
+        let f = Filter::try_new(Some(".a"), None, None).unwrap();
+        assert!(f.matches_stream(&statement_from_string("json[0].a = 1;")));
+        let f = Filter::try_new(Some(".[0].a"), None, None).unwrap();
+        assert!(f.matches_stream(&statement_from_string("json[0].a = 1;")));
+        assert!(!f.matches_stream(&statement_from_string("json[1].a = 1;")));
+    }
+
+    #[test]
+    fn path_matches_helper() {
+        let f = Filter::try_new(Some(".user.name"), None, None).unwrap();
+        assert!(f.path_matches(&statement_from_string("json.user.name = 1;")));
+        assert!(!f.path_matches(&statement_from_string("json.other = 1;")));
+    }
+
+    #[test]
+    #[cfg(feature = "regex")]
+    fn regex_matches_decoded_string_values() {
+        let f = Filter::try_new(None, None, Some(r"^Leeds$")).unwrap();
+        assert!(f.matches(&statement_from_string("json.city = \"Leeds\";")));
+        assert!(!f.matches(&statement_from_string("json.city = \"London\";")));
+    }
+
+    #[test]
+    fn fixed_filter_matches_decoded_string_values() {
+        let f = Filter::try_new(None, Some("Leeds"), None).unwrap();
+        assert!(f.matches(&statement_from_string("json.city = \"Leeds\";")));
     }
 }

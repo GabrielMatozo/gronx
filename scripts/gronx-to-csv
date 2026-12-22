@@ -1,26 +1,88 @@
 #!/usr/bin/env bash
 # gronx-to-csv — flatten JSON into CSV rows using gronx + jq.
 #
-# Each JSON object (or array element) becomes one CSV row. Column order is
-# taken from the first object seen, so output is deterministic for uniform
-# records.
+# Reconstructs the JSON with `gronx -u`, then jq walks the tree and emits
+# one CSV row per record. Non-scalar values (objects/arrays) are rendered
+# as compact JSON strings; `@csv` handles quoting/escaping.
 #
 # Usage:
 #   cat data.json | gronx-to-csv
-#   gronx-to-csv file.json
-#   gronx-to-csv https://api.github.com/repos/GabrielMatozo/gronx
+#   gronx-to-csv data.json
+#   gronx-to-csv -a records.json
+#   gronx-to-csv https://api.example.com/data.json
 #
 # Options:
-#   -h, --help     show this help and exit
-#   -a, --array    input is a JSON array of objects (one row per element)
+#   -h, --help    show this help and exit
+#   -a, --array   input is a JSON array of objects; one row per element,
+#                 column set = union of all element keys (first-seen order).
+#                 Missing keys become empty fields. `[]` and `[{}]` give
+#                 empty output (exit 0).
+#                 Accepted in any argument position.
+#   --            stop wrapper option parsing; remaining args go to gronx
 #
-# Requires: gronx and jq (both on PATH). Exit 1 on missing deps.
+# Note: cells starting with `=`, `+`, `-` or `@` may be interpreted as
+# formulas by spreadsheets. Treat spreadsheet CSV output as untrusted data
+# and sanitize before opening it.
+#
+# Requires: gronx and jq on PATH.
+# Exit codes: 0 ok; 1 missing deps; 2 unknown wrapper option;
+#             3 input is not a JSON object (or not an array of objects with -a);
+#             4+ propagated jq error.
 set -euo pipefail
 
 usage() {
-    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    cat <<'EOF'
+gronx-to-csv — flatten JSON into CSV rows using gronx + jq.
+
+Usage:
+  cat data.json | gronx-to-csv
+  gronx-to-csv data.json
+  gronx-to-csv -a records.json
+  gronx-to-csv https://api.example.com/data.json
+
+Options:
+  -h, --help    show this help and exit
+  -a, --array   input is a JSON array of objects; one row per element,
+                column set = union of all element keys (first-seen order).
+                Missing keys become empty fields. `[]` and `[{}]` give
+                empty output (exit 0). Accepted in any argument position.
+  --            stop wrapper option parsing; remaining args go to gronx
+
+Notes:
+  URL input requires gronx built with the `url` feature.
+  Cells starting with `=`, `+`, `-` or `@` may be interpreted as formulas
+  by spreadsheets; sanitize untrusted data before opening it.
+
+Requires: gronx and jq on PATH.
+Exit codes: 0 ok; 1 missing deps; 2 unknown wrapper option;
+            3 input is not a JSON object (or not an array of objects with -a);
+            4+ propagated jq error.
+EOF
     exit "${1:-0}"
 }
+
+array=0
+gronx_args=()
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -h|--help) usage 0 ;;
+        -a|--array) array=1; shift ;;
+        --)
+            shift
+            while [ "$#" -gt 0 ]; do
+                gronx_args+=("$1"); shift
+            done
+            break
+            ;;
+        -*)
+            echo "gronx-to-csv: unknown option '$1' (try --help)" >&2
+            exit 2
+            ;;
+        *)
+            gronx_args+=("$1"); shift
+            ;;
+    esac
+done
 
 if ! command -v gronx >/dev/null 2>&1; then
     echo "gronx-to-csv: gronx not found (install: cargo install gronx --locked)" >&2
@@ -31,30 +93,46 @@ if ! command -v jq >/dev/null 2>&1; then
     exit 1
 fi
 
-array=0
-case "${1:-}" in
-    -h|--help) usage 0 ;;
-    -a|--array) array=1; shift ;;
-esac
+# Stage into a temp dir so a gronx failure stops the pipeline with its own
+# exit code and jq never runs on empty/partial input.
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "$tmpdir"' EXIT
 
-# Reconstruct JSON with gronx -u, then let jq walk the tree and emit CSV rows.
-# -a -> unwrap top-level array into records; otherwise treat input as one record.
-# Convert non-scalar values (objects/arrays) to compact JSON strings before @csv.
-# Use @csv for header and data rows to properly quote/escape.
 if [ "$array" -eq 1 ]; then
-    gronx "$@" | gronx -u | jq -r '
+    # -a: array of objects. Pre-check the shape, then emit header + rows.
+    gronx "${gronx_args[@]}" >"$tmpdir/gron" || exit $?
+    gronx -u <"$tmpdir/gron" >"$tmpdir/json" || exit $?
+    if ! jq -e 'if (type == "array") then all(.[]; type == "object") else false end' \
+        "$tmpdir/json" >/dev/null; then
+        echo "gronx-to-csv: -a requires a JSON array of objects (elements must be objects)" >&2
+        exit 3
+    fi
+    # Header = union of keys in first-seen order; project each element onto
+    # it; object/array values become compact JSON (@json), missing keys -> null
+    # -> empty CSV field; @csv quotes/escapes everything.
+    jq -r '
       . as $in |
-      ($in[0] | to_entries | map(.key)) as $h |
-      ($h | @csv),
-      ($in[] | to_entries |
-        map(if .value | type == "object" or type == "array" then .value | @json else .value end) |
-        @csv)
-    '
+      ([ $in[] | keys_unsorted[] ]) as $all |
+      (reduce $all[] as $k ([]; if index($k) then . else . + [$k] end)) as $h |
+      if ($h | length) == 0 then empty
+      else
+        ($h | @csv),
+        ( $in[] | . as $o |
+          [ $h[] | ($o[.] | if type == "object" or type == "array" then @json else . end) ] |
+          @csv )
+      end
+    ' "$tmpdir/json"
 else
-    gronx "$@" | gronx -u | jq -r '
-      to_entries |
-      map(.key) as $h |
+    gronx "${gronx_args[@]}" >"$tmpdir/gron" || exit $?
+    gronx -u <"$tmpdir/gron" >"$tmpdir/json" || exit $?
+    if ! jq -e 'type == "object"' "$tmpdir/json" >/dev/null; then
+        echo "gronx-to-csv: input must be a top-level JSON object (use -a for arrays of objects)" >&2
+        exit 3
+    fi
+    jq -r '
+      . as $o |
+      ($o | keys_unsorted) as $h |
       ($h | @csv),
-      (. | map(if .value | type == "object" or type == "array" then .value | @json else .value end) | @csv)
-    '
+      ( [ $h[] | ($o[.] | if type == "object" or type == "array" then @json else . end) ] | @csv )
+    ' "$tmpdir/json"
 fi

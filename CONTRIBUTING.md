@@ -81,9 +81,17 @@ Every PR must pass all of these before merge:
 ```console
 $ cargo fmt --check
 $ cargo clippy --all-targets -- -D warnings
+$ cargo clippy --all-targets --all-features -- -D warnings
 $ cargo test           # unit + integration + doctests
 $ cargo test --doc     # public API doctests
+$ cargo test --all-targets --all-features
+$ cargo audit          # no known advisories (see CI)
+$ cargo llvm-cov --all-features --summary-only   # coverage, published by CI
 ```
+
+CI also diffs `completions/` and `man/gronx.1` against freshly generated
+output, so regenerate them (`--generate-completion`, `--generate-man`) after
+changing the CLI.
 
 ## Code Style
 
@@ -129,29 +137,34 @@ Maintainer-only. Follow this order (version tag first, publish second):
    git tag vX.Y.Z
    git push origin vX.Y.Z
    ```
-   On tag push the workflow builds and uploads, for `x86_64-unknown-linux-musl`,
-   `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`,
-   `aarch64-apple-darwin`, and `x86_64-pc-windows-msvc`:
+   On a `v*` tag push (or a manual `workflow_dispatch` on a tag ref) the
+   workflow validates the tag (`ref_type == tag`, semver regex
+   `^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z0-9.-]+)?$`, and
+   `TAG == REF_NAME`), then builds for
+   `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`,
+   `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`:
    - default archives with `completions,man` (`gronx-vX.Y.Z-<target>.tar.gz` / `.zip`),
    - "all features" archives with `url,regex,completions,man`
      (`gronx-vX.Y.Z-<target>-with-url.tar.gz` / `.zip`),
-   - `sha256sums.txt` covering both sets, signed with cosign keyless OIDC
-     from the tag ref (`sha256sums.txt.sigstore.json`).
-
-   It can be re-run manually with `workflow_dispatch` on a `v*` tag ref
-   (`gh workflow run release.yml --ref vX.Y.Z -f tag=vX.Y.Z`); the existing
-   release is reused and assets are re-uploaded.
+   - `sha256sums.txt` listing **all 10 archives explicitly** (fails if any
+     missing), signed with cosign keyless OIDC from the tag ref
+     (`sha256sums.txt.sigstore.json`); `cosign verify-blob` runs before upload
+     with `--certificate-identity "https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/${TAG}"`.
+   To rebuild/re-attach assets to an existing release:
+   `gh workflow run release.yml --ref vX.Y.Z -f tag=vX.Y.Z`.
 4. **Publish to crates.io** after the tag/release is green:
    ```bash
    cargo publish
    ```
 5. **Refresh packaging** (`scripts/update-packaging.sh X.Y.Z`) for the new tag
-   and crate digests, regenerate `packaging/aur/.SRCINFO` with
+   and crate digests. The script validates the `<version>` format and resets
+   the Arch `pkgrel`. Regenerate `packaging/aur/.SRCINFO` with
    `makepkg --printsrcinfo > packaging/aur/.SRCINFO`, copy
    `packaging/homebrew/gronx.rb` to `Formula/gronx.rb` in the
    `GabrielMatozo/homebrew-gronx` tap, and commit/push both. `packaging/`
    and `flake.nix` are excluded from the published crate, so this step can
    happen after `cargo publish` without leaving stale files on crates.io.
+   Use `X.Y.Z` (e.g. `0.4.2`) as the argument — no `v` prefix.
 6. **Smoke-check the release**: `gronx --version`, `gronx --generate-completion bash`,
    `cargo binstall gronx --no-compile` (or curl the rendered binstall URL),
    and `sha256sum -c sha256sums.txt`.

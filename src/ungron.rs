@@ -122,7 +122,7 @@ fn parse_statement(ts: &[Token]) -> Result<(Vec<PathKey>, Value), UngronError> {
                     .text
                     .parse()
                     .map_err(|_| fatal(format!("invalid integer key `{}`", t.text)))?;
-                if key > MAX_ARRAY_INDEX {
+                if key >= MAX_ARRAY_INDEX {
                     return Err(fatal(format!(
                         "array index {key} is too large (maximum is {MAX_ARRAY_INDEX})"
                     )));
@@ -189,7 +189,7 @@ pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
 ///
 /// # Errors
 ///
-/// Returns an error if the nesting depth exceeds `MAX_UNGRON_DEPTH` (1000),
+/// Returns an error if the nesting depth exceeds `MAX_UNGRON_DEPTH` (512),
 /// or if attempting to merge incompatible types (object with non-object, or
 /// array with non-array).
 pub fn recursive_merge(mut a: Value, b: Value) -> Result<Value, UngronError> {
@@ -326,7 +326,7 @@ impl UngronBuilder {
     /// # Errors
     ///
     /// Returns an error if the statement cannot be parsed (invalid syntax), or
-    /// if the JSON depth exceeds `MAX_UNGRON_DEPTH` (1000), or if attempting to
+    /// if the JSON depth exceeds `MAX_UNGRON_DEPTH` (512), or if attempting to
     /// merge incompatible types (object with non-object, or array with non-array).
     pub fn push(&mut self, s: &Statement) -> Result<(), UngronError> {
         match parse_statement(s) {

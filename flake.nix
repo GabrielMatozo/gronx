@@ -1,7 +1,9 @@
 {
   description = "gronx — a fast, safe Rust port of gron: make JSON greppable";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  # Pinned to a nixos-unstable revision (rev 23bf3288d87fd6d46b0f2ef6e7050b770839f5d6)
+  # for reproducible builds; the branch ref is not tracked in lock files.
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
 
   outputs = { self, nixpkgs }:
     let
@@ -11,7 +13,7 @@
 
       packageFor = pkgs: pkgs.rustPlatform.buildRustPackage {
         pname = "gronx";
-        version = "0.4.1";
+        version = "0.4.2";
         src = self;
         cargoLock.lockFile = ./Cargo.lock;
         buildFeatures = [ "completions" "man" ];

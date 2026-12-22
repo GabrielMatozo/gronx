@@ -10,6 +10,8 @@ use clap::Parser;
 #[cfg(feature = "completions")]
 use clap_complete::{generate, shells::Shell};
 use std::fs::File;
+#[cfg(feature = "url")]
+use std::io::Cursor;
 use std::io::{self, BufRead, BufReader, BufWriter, IsTerminal, Read, Write};
 
 use crate::exec;
@@ -17,9 +19,13 @@ use crate::exec;
 use crate::fetch;
 use crate::filter::Filter;
 use crate::{
-    gron_each_line, gron_stream_reader, gron_values_reader, ungron_reader, Config, GronxError,
-    EXIT_EXEC, EXIT_OK, EXIT_OPEN_FILE, EXIT_READ_INPUT,
+    gron_each_line, gron_stream_reader, gron_values_reader_filtered, ungron_reader, Config,
+    GronxError, EXIT_EXEC, EXIT_OK, EXIT_OPEN_FILE, EXIT_READ_INPUT,
 };
+
+/// Upper bound for a single input file/stdin read (128 MiB), so a runaway
+/// input cannot exhaust memory before parsing starts.
+const MAX_INPUT_BYTES: usize = 128 * 1024 * 1024;
 
 const AFTER_HELP: &str = "\
 Exit Codes:
@@ -85,7 +91,8 @@ pub struct Cli {
     #[arg(short = 'n', long = "no-sort")]
     pub no_sort: bool,
 
-    /// Execute CMD for each output line, passing the line as the last argument
+    /// Execute CMD for each output line; a {} placeholder is replaced with
+    /// the line, otherwise the line is passed as the last argument
     #[arg(short = 'e', long = "exec", value_name = "CMD")]
     pub exec: Option<String>,
 
@@ -98,6 +105,7 @@ pub struct Cli {
     pub filter: Option<String>,
 
     /// Keep only values matching the regular expression REGEX
+    #[cfg(feature = "regex")]
     #[arg(short = 'E', long = "regex", value_name = "REGEX")]
     pub regex: Option<String>,
 
@@ -140,10 +148,25 @@ impl Cli {
     }
 }
 
-/// Opens a buffered reader for a file path or stdin (`-` or absent).
+/// Opens a buffered reader for a file path, a URL, or stdin (`-` or absent).
+///
+/// URLs are fetched eagerly (the body is already bounded by `fetch_url`), so
+/// the rest of the pipeline sees an in-memory buffer.
 fn open_reader(path: Option<&str>) -> Result<Box<dyn BufRead>, GronxError> {
     match path {
         Some(path) if path != "-" => {
+            #[cfg(feature = "url")]
+            if fetch::is_url(path) {
+                let body = fetch::fetch_url(path)?.into_bytes();
+                return Ok(Box::new(BufReader::new(Cursor::new(body))));
+            }
+            #[cfg(not(feature = "url"))]
+            if path.starts_with("http://") || path.starts_with("https://") {
+                return Err(GronxError::new(
+                    EXIT_READ_INPUT,
+                    "URL input requires URL support (compile with --features url)",
+                ));
+            }
             let file = File::open(path).map_err(|e| {
                 GronxError::new(EXIT_OPEN_FILE, format!("failed to open file '{path}': {e}"))
             })?;
@@ -155,6 +178,10 @@ fn open_reader(path: Option<&str>) -> Result<Box<dyn BufRead>, GronxError> {
 
 /// Reads the whole input from a file argument, a URL, or from stdin (`-` or
 /// absent). URLs are fetched over HTTP(S) via [`fetch::fetch_url`].
+///
+/// Input is capped at 128 MiB and must be valid UTF-8; oversized or invalid
+/// input fails with a clear message instead of an out-of-memory or a garbled
+/// parse.
 fn read_input(path: Option<&str>) -> Result<String, GronxError> {
     if let Some(p) = path {
         #[cfg(feature = "url")]
@@ -169,30 +196,38 @@ fn read_input(path: Option<&str>) -> Result<String, GronxError> {
             ));
         }
     }
-    let mut buf = match path {
-        Some(path) if path != "-" => {
-            let mut file = File::open(path).map_err(|e| {
-                GronxError::new(EXIT_OPEN_FILE, format!("failed to open file '{path}': {e}"))
-            })?;
-            let mut buf = String::new();
-            file.read_to_string(&mut buf).map_err(|e| {
-                GronxError::new(
-                    EXIT_READ_INPUT,
-                    format!("failed to read input from file '{path}': {e}"),
-                )
-            })?;
-            buf
-        }
-        _ => {
-            let mut buf = String::new();
-            io::stdin().read_to_string(&mut buf).map_err(|e| {
-                GronxError::new(EXIT_READ_INPUT, format!("failed to read input: {e}"))
-            })?;
-            buf
-        }
+    let source: Box<dyn Read> = match path {
+        Some(path) if path != "-" => Box::new(File::open(path).map_err(|e| {
+            GronxError::new(EXIT_OPEN_FILE, format!("failed to open file '{path}': {e}"))
+        })?),
+        _ => Box::new(io::stdin()),
     };
+    // +1 byte so we can tell "exactly at the limit" from "over the limit".
+    let mut buf: Vec<u8> = Vec::new();
+    source
+        .take((MAX_INPUT_BYTES + 1) as u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| {
+            let where_ = path.unwrap_or("stdin");
+            GronxError::new(
+                EXIT_READ_INPUT,
+                format!("failed to read input '{where_}': {e}"),
+            )
+        })?;
+    if buf.len() > MAX_INPUT_BYTES {
+        return Err(GronxError::new(
+            EXIT_READ_INPUT,
+            format!(
+                "input exceeds {} MiB limit",
+                MAX_INPUT_BYTES / (1024 * 1024)
+            ),
+        ));
+    }
+    let buf = String::from_utf8(buf)
+        .map_err(|e| GronxError::new(EXIT_READ_INPUT, format!("input is not valid UTF-8: {e}")))?;
 
     // Strip UTF-8 BOM in-place if present at the start of the input
+    let mut buf = buf;
     let bom_len = buf.len() - buf.trim_start_matches('\u{feff}').len();
     if bom_len > 0 {
         buf.drain(..bom_len);
@@ -312,23 +347,6 @@ fn report_error(e: &GronxError) -> i32 {
     e.code
 }
 
-/// Decides whether a raw value (from `--values`) is kept by the filter.
-///
-/// Path queries cannot be applied to a bare value (the path is already
-/// discarded), so a `-p`/`--path` filter keeps everything here; only the
-/// fixed-string and regex value filters apply.
-fn value_kept(filter: &Filter, value: &str) -> bool {
-    if filter.is_empty() {
-        return true;
-    }
-    if filter.path_is_set() {
-        // In --values mode, path queries cannot be applied to bare values,
-        // so keep everything (the path is already stripped).
-        return true;
-    }
-    filter.value_matches(value)
-}
-
 /// Runs the CLI and returns the process exit code.
 #[must_use]
 pub fn run() -> i32 {
@@ -388,30 +406,24 @@ pub fn run() -> i32 {
             Ok(r) => r,
             Err(e) => return report_error(&e),
         };
-        let filter = match Filter::try_new(
-            cli.path.as_deref(),
-            cli.filter.as_deref(),
-            cli.regex.as_deref(),
-        ) {
+        #[cfg(feature = "regex")]
+        let regex = cli.regex.as_deref();
+        #[cfg(not(feature = "regex"))]
+        let regex: Option<&str> = None;
+        let filter = match Filter::try_new(cli.path.as_deref(), cli.filter.as_deref(), regex) {
             Ok(f) => f,
             Err(e) => return report_error(&e),
         };
         return run_streaming(cli.exec.as_deref(), false, |emit| {
-            gron_values_reader(&mut reader, |value| {
-                if value_kept(&filter, &value) {
-                    emit(&value)
-                } else {
-                    Ok(())
-                }
-            })
+            gron_values_reader_filtered(&mut reader, &filter, |value| emit(&value))
         });
     }
 
-    let filter = match Filter::try_new(
-        cli.path.as_deref(),
-        cli.filter.as_deref(),
-        cli.regex.as_deref(),
-    ) {
+    #[cfg(feature = "regex")]
+    let regex = cli.regex.as_deref();
+    #[cfg(not(feature = "regex"))]
+    let regex: Option<&str> = None;
+    let filter = match Filter::try_new(cli.path.as_deref(), cli.filter.as_deref(), regex) {
         Ok(f) => f,
         Err(e) => return report_error(&e),
     };
@@ -456,6 +468,7 @@ mod tests {
             exec: None,
             path: None,
             filter: None,
+            #[cfg(feature = "regex")]
             regex: None,
             #[cfg(feature = "completions")]
             generate_completion: None,

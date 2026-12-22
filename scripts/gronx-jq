@@ -18,15 +18,46 @@
 #
 # Options:
 #   -h, --help   show this help and exit
-#   Remaining args are passed through to jq verbatim.
+#   Remaining args (including jq programs and jq flags such as -r) are
+#   passed through to jq verbatim.
 #
-# Requires: jq and awk. Exit codes: jq's own.
+# Requires: jq and awk on PATH. Exit codes: jq's own.
 set -euo pipefail
 
 usage() {
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+    cat <<'EOF'
+gronx-jq — pipe gronx output into jq while preserving the flattened paths.
+
+Each `path = value;` line from gronx becomes a JSON object on jq's stdin:
+  {"path":"json.user.age","value":42}
+so you can use .path, .value, select, map, etc. With no filter the
+objects are pretty-printed.
+
+Usage:
+  gronx file.json | gronx-jq
+  gronx file.json | gronx-jq 'select(.value | type == "number")'
+  gronx file.json | gronx-jq -r '.path + "=" + (.value|tostring)'
+
+Options:
+  -h, --help   show this help and exit
+  All other args (jq programs and jq flags like -r) are passed through
+  to jq verbatim.
+
+Requires: jq and awk on PATH.
+Exit codes: 0 no matches / success, jq's own codes otherwise.
+EOF
     exit "${1:-0}"
 }
+
+jq_args=()
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -h|--help) usage 0 ;;
+        *)
+            jq_args+=("$1"); shift
+            ;;
+    esac
+done
 
 for dep in jq awk; do
     if ! command -v "$dep" >/dev/null 2>&1; then
@@ -34,10 +65,6 @@ for dep in jq awk; do
         exit 1
     fi
 done
-
-case "${1:-}" in
-    -h|--help) usage 0 ;;
-esac
 
 # Read gronx assignments from stdin; forward every CLI arg to jq.
 # Split each `path = value;` line at the FIRST ` = ` that is outside a
@@ -79,4 +106,8 @@ awk '
     gsub(/\\/, "\\\\", path)
     gsub(/"/, "\\\"", path)
     printf "{\"path\":\"%s\",\"value\":%s}\n", path, value
-}' | jq "${@:-.}"
+}' | if [ "${#jq_args[@]}" -eq 0 ]; then
+        jq '.'
+      else
+        jq "${jq_args[@]}"
+      fi

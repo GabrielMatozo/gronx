@@ -1,9 +1,11 @@
 //! Support for the `--exec` flag (gronx extension; the original gron does not have this).
 //!
-//! For each output line, executes a command passing the line as the last
-//! argument. The command line is split into words respecting single and
-//! double quotes and backslash escapes (no shell dependency, so it works on
-//! any platform).
+//! For each output line, executes a command. If any argument contains a `{}`
+//! placeholder, the line is substituted there (in every argument) and *not*
+//! appended; otherwise the line is passed as the last argument, mirroring
+//! `xargs`-style usage. The command line is split into words respecting
+//! single and double quotes and backslash escapes (no shell dependency, so
+//! it works on any platform).
 
 use std::process::Command;
 
@@ -26,6 +28,12 @@ use std::process::Command;
 /// ```
 #[must_use]
 pub fn split_words(cmd: &str) -> Vec<String> {
+    split_words_checked(cmd).0
+}
+
+/// Like [`split_words`], but also reports whether the command ended inside a
+/// quote or after a trailing backslash (which would silently swallow input).
+fn split_words_checked(cmd: &str) -> (Vec<String>, bool) {
     let mut words = Vec::new();
     let mut current = String::new();
     let mut in_word = false;
@@ -70,10 +78,11 @@ pub fn split_words(cmd: &str) -> Vec<String> {
             },
         }
     }
+    let unclosed = quote.is_some() || escape;
     if in_word {
         words.push(current);
     }
-    words
+    (words, unclosed)
 }
 
 /// Pre-parsed `--exec` command ready to run once per streamed output line.
@@ -88,10 +97,15 @@ impl ExecCommand {
     ///
     /// # Errors
     ///
-    /// Returns an error if the command string is empty or contains only
-    /// whitespace.
+    /// Returns an error if the command string is empty, contains only
+    /// whitespace, or ends with an unclosed quote / trailing backslash.
     pub fn parse(cmd: &str) -> Result<Self, String> {
-        let mut words = split_words(cmd);
+        let (mut words, unclosed) = split_words_checked(cmd);
+        if unclosed {
+            return Err(format!(
+                "unclosed quote or trailing backslash in --exec: {cmd}"
+            ));
+        }
         if words.is_empty() {
             return Err("empty command in --exec".to_string());
         }
@@ -102,15 +116,25 @@ impl ExecCommand {
         })
     }
 
-    /// Runs the command once with `line` appended as the final argument.
+    /// Runs the command once for `line`.
+    ///
+    /// When any argument contains `{}`, the line replaces it in every
+    /// argument and is not appended; otherwise the line is appended as the
+    /// final argument.
     ///
     /// # Errors
     ///
     /// Returns an error if the command fails to start or exits with a non-zero status.
     pub fn run_line(&self, line: &str) -> Result<(), String> {
-        let status = Command::new(&self.program)
-            .args(&self.args)
-            .arg(line)
+        let mut cmd = Command::new(&self.program);
+        if self.args.iter().any(|a| a.contains("{}")) {
+            for arg in &self.args {
+                cmd.arg(arg.replace("{}", line));
+            }
+        } else {
+            cmd.args(&self.args).arg(line);
+        }
+        let status = cmd
             .status()
             .map_err(|e| format!("failed to execute '{}': {e}", self.program))?;
         if !status.success() {
@@ -123,7 +147,8 @@ impl ExecCommand {
     }
 }
 
-/// Executes `cmd` for each line, passing the line as the final argument.
+/// Executes `cmd` for each line. Lines replace `{}` placeholders when the
+/// command has one, otherwise each line is passed as the final argument.
 ///
 /// The child's stdout/stderr are inherited (they go to the process's stdout).
 /// If the command cannot be started or exits with a non-zero status, an
@@ -216,6 +241,22 @@ mod tests {
     }
 
     #[test]
+    fn unclosed_quote_is_an_error() {
+        let result = ExecCommand::parse("echo \"unterminated");
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("unclosed quote"));
+        let result = ExecCommand::parse("echo 'unterminated");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn trailing_backslash_is_an_error() {
+        let result = ExecCommand::parse("echo foo\\");
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("trailing backslash"));
+    }
+
+    #[test]
     fn splits_exec_failure() {
         // Use a command that fails
         let result = exec_lines("false", &["line".to_string()]);
@@ -230,5 +271,28 @@ mod tests {
         // Test --exec with complex command line
         let result = exec_lines(r#"echo "hello world""#, &["test".to_string()]);
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn placeholder_substitutes_line_in_args() {
+        // `{}` in the command receives the line; the line is NOT appended.
+        let path = std::env::temp_dir().join(format!("gronx-exec-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        // Use sh -c 'printf %s "$1" > file' sh {} — {} becomes the first arg after "sh"
+        let cmd = format!("sh -c 'printf %s \"$1\" > {}' sh {{}}", path.display());
+        let runner = ExecCommand::parse(&cmd).unwrap();
+        runner.run_line("hello world").unwrap();
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(content, "hello world");
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn without_placeholder_line_is_appended() {
+        // No `{}`: the line arrives as the last argument ($1).
+        // Need a dummy $0: sh -c 'script' dummy $1
+        let runner =
+            ExecCommand::parse("sh -c 'test \"$#\" -eq 1 && test \"$1\" = hello' sh").unwrap();
+        runner.run_line("hello").unwrap();
     }
 }

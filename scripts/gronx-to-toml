@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # gronx-to-toml — convert JSON into TOML using gronx + python3.
 #
-# Reconstructs the JSON with `gronx -u` and writes it as TOML. Python's
-# stdlib `tomllib` can only read TOML, so output is produced by a small
-# serializer that mirrors TOML 1.0.0 tables, arrays-of-tables, and inline
-# tables. Returns a clear error for values TOML cannot represent (e.g. null,
-# mixed arrays, keys that are not bare TOML keys) — those are escaped where
-# possible.
+# Reconstructs the JSON with `gronx -u`, then a small python3 serializer
+# (stdlib only) writes the TOML. Values TOML cannot represent (null; arrays
+# mixing objects and scalars) produce a one-line error (exit 3, no
+# traceback). Unicode keys/values/emoji are serialized as valid UTF-8 via
+# json.dumps(ensure_ascii=False) — never as \ud83d... surrogate pairs.
+# Empty arrays stay `key = []`; non-empty arrays of objects become
+# arrays-of-tables.
 #
 # Usage:
 #   cat data.json | gronx-to-toml
@@ -14,16 +15,62 @@
 #   gronx-to-toml https://api.example.com/data.json
 #
 # Options:
-#   -h, --help    show this help and exit
+#   -h, --help    show this help and exit (accepted in any position;
+#                 wrapper options are never forwarded to gronx)
+#   --            stop wrapper option parsing; remaining args go to gronx
 #
 # Requires: gronx and python3 (>= 3.7) on PATH.
-# Exit codes: 1 missing deps; 3 input is not a TOML-representable JSON object.
+# Exit codes: 0 ok; 1 missing deps; 2 unknown wrapper option;
+#             3 input is not a TOML-representable JSON object.
 set -euo pipefail
 
 usage() {
-    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+    cat <<'EOF'
+gronx-to-toml — convert JSON into TOML using gronx + python3.
+
+Usage:
+  cat data.json | gronx-to-toml
+  gronx-to-toml file.json
+  gronx-to-toml https://api.example.com/data.json
+
+Options:
+  -h, --help    show this help and exit
+  --            stop wrapper option parsing; remaining args go to gronx
+
+Notes:
+  URL input requires gronx built with the `url` feature.
+  TOML has no null: null values are rejected (exit 3).
+  Arrays mixing objects and scalars are rejected (exit 3); plain
+  heterogeneous scalar arrays (e.g. [1, "x", true]) are valid TOML 1.0.
+  Empty arrays are written as `key = []`.
+
+Requires: gronx and python3 (>= 3.7) on PATH.
+Exit codes: 0 ok; 1 missing deps; 2 unknown wrapper option;
+            3 input is not a TOML-representable JSON object.
+EOF
     exit "${1:-0}"
 }
+
+gronx_args=()
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -h|--help) usage 0 ;;
+        --)
+            shift
+            while [ "$#" -gt 0 ]; do
+                gronx_args+=("$1"); shift
+            done
+            break
+            ;;
+        -*)
+            echo "gronx-to-toml: unknown option '$1' (try --help)" >&2
+            exit 2
+            ;;
+        *)
+            gronx_args+=("$1"); shift
+            ;;
+    esac
+done
 
 for dep in gronx python3; do
     if ! command -v "$dep" >/dev/null 2>&1; then
@@ -32,46 +79,38 @@ for dep in gronx python3; do
     fi
 done
 
-case "${1:-}" in
-    -h|--help) usage 0 ;;
-esac
+# Stage into a temp dir: gronx runs first; on failure we exit with its code
+# and python never runs.
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "$tmpdir"' EXIT
 
-gronx "$@" | gronx -u | python3 -c '
-import json, sys
+gronx "${gronx_args[@]}" >"$tmpdir/gron" || exit $?
+gronx -u <"$tmpdir/gron" >"$tmpdir/json" || exit $?
+
+python3 - "$tmpdir/json" <<'PY'
+import json
+import re
+import sys
+
+# TOML bare keys are strictly [A-Za-z0-9_-]+ (ASCII); anything else (accents,
+# CJK, emoji, dots, spaces) must be quoted.
+BARE = re.compile(r"[A-Za-z0-9_-]+\Z")
+
+
+def quote(s):
+    # json.dumps(ensure_ascii=False) emits raw UTF-8 but outputs DEL (U+007F)
+    # as literal 0x7F, which TOML 1.0 forbids in basic strings. Escape it.
+    return json.dumps(s, ensure_ascii=False).replace("\x7f", "\\u007F")
+
 
 def bare(key):
-    # TOML bare keys: [A-Za-z0-9_-]+ — anything else needs quoting.
-    if key and all(c.isalnum() or c in "-_" for c in key):
+    key = str(key)
+    if BARE.fullmatch(key):
         return key
-    return json.dumps(key)  # json.dumps yields a valid TOML basic string
+    # json.dumps with ensure_ascii=False emits a valid TOML basic string
+    # with raw UTF-8 (no \ud83d... surrogate pairs).
+    return quote(key)
 
-def dump(d, full_prefix="", out=sys.stdout):
-    # Separate scalar (or inline) entries from sub-tables, preserving order.
-    scalars, tables = [], []
-    for k, v in d.items():
-        if isinstance(v, dict) and v:
-            tables.append((k, v))
-        elif isinstance(v, list) and all(isinstance(i, dict) for i in v):
-            # array of tables: all elements must be dicts (allow empty)
-            tables.append((k, v))
-        else:
-            scalars.append((k, v))
-    for k, v in scalars:
-        # Keys inside a table header are relative to that table, so no prefix.
-        out.write("%s = %s\n" % (bare(k), value(v)))
-    if scalars and tables:
-        out.write("\n")
-    for k, v in tables:
-        bare_k = bare(k)
-        if isinstance(v, list):
-            # array of tables
-            for item in v:
-                out.write("\n[[%s%s]]\n" % (full_prefix, bare_k))
-                dump(item, full_prefix + bare_k + ".", out=out)
-        else:
-            # single table
-            out.write("\n[%s%s]\n" % (full_prefix, bare_k))
-            dump(v, full_prefix + bare_k + ".", out=out)
 
 def value(v):
     if v is None:
@@ -83,24 +122,67 @@ def value(v):
     if isinstance(v, (int, float)):
         return repr(v)
     if isinstance(v, str):
-        return json.dumps(v)
+        return quote(v)
     if isinstance(v, list):
-        if any(isinstance(i, dict) and i for i in v):
-            raise ValueError("array of tables must be a direct child")
+        if any(isinstance(i, dict) for i in v):
+            raise ValueError(
+                "TOML arrays cannot mix objects with scalars: "
+                + json.dumps(v, ensure_ascii=False)
+            )
         return "[" + ", ".join(value(i) for i in v) + "]"
     if isinstance(v, dict):
-        # inline table
         inner = ", ".join("%s = %s" % (bare(k), value(x)) for k, x in v.items())
         return "{ " + inner + " }"
     raise ValueError("unsupported type: %r" % type(v))
 
-data = json.load(sys.stdin)
-if not isinstance(data, dict):
-    sys.stderr.write("gronx-to-toml: top-level JSON must be an object\n")
+
+def dump(d, prefix, out):
+    # Split scalars/inline values from sub-tables, preserving key order.
+    scalars, tables = [], []
+    for k, v in d.items():
+        if isinstance(v, dict) and v:
+            tables.append((k, v))
+        # Array-of-tables only for non-empty all-dict arrays; [] stays scalar.
+        elif isinstance(v, list) and len(v) > 0 and all(isinstance(i, dict) for i in v):
+            tables.append((k, v))
+        else:
+            scalars.append((k, v))
+    for k, v in scalars:
+        out.write("%s = %s\n" % (bare(k), value(v)))
+    if scalars and tables:
+        out.write("\n")
+    for k, v in tables:
+        bare_k = bare(k)
+        if isinstance(v, list):
+            for item in v:
+                out.write("\n[[%s%s]]\n" % (prefix, bare_k))
+                dump(item, prefix + bare_k + ".", out)
+        else:
+            out.write("\n[%s%s]\n" % (prefix, bare_k))
+            dump(v, prefix + bare_k + ".", out)
+
+
+def fail(msg):
+    sys.stderr.write("gronx-to-toml: %s\n" % msg)
     sys.exit(3)
+
+
 try:
-    dump(data)
+    with open(sys.argv[1], encoding="utf-8") as f:
+        data = json.load(f)
+except (json.JSONDecodeError, EOFError, ValueError, TypeError) as e:
+    fail("invalid JSON: %s" % e)
+
+if not isinstance(data, dict):
+    fail("top-level JSON must be an object")
+
+# Serialize fully into a buffer; write stdout only on success.
+import io
+
+buf = io.StringIO()
+try:
+    dump(data, "", buf)
 except (ValueError, TypeError) as e:
-    sys.stderr.write("gronx-to-toml: %s\n" % e)
-    sys.exit(3)
-'
+    fail(str(e))
+sys.stdout.write(buf.getvalue())
+PY

@@ -1,6 +1,13 @@
 //! Checks for valid JavaScript identifiers (same rules as the original gron).
 
 /// JavaScript reserved words that cannot be used as unquoted keys.
+///
+/// This mirrors upstream gron's `reservedWords` map exactly (the ES5 reserved
+/// set), because gronx promises byte-identical output with gron and the corpus
+/// test diffs against the real Go binary. Newer words (`let`, `await`, `enum`,
+/// `implements`, `package`, `interface`, `private`, `protected`, `public`,
+/// `static`) are intentionally absent: gron emits them unquoted, and they are
+/// valid in member access (`json.let`, `json.class`) anyway.
 const RESERVED_WORDS: &[&str] = &[
     "break",
     "case",

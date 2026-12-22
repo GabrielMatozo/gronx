@@ -1,47 +1,110 @@
 #!/usr/bin/env bash
 # gronx-diff — semantic diff of two JSON documents using gronx's flat form.
 #
-# Flattens both inputs and diffs them line-by-line. Stable for gron's canonical
-# greppable format, so it only reports true structural/value differences
-# (not key order). `-n`/`--no-sort` is NOT passed here so output is sorted.
+# Flattens both inputs with `gronx` and diffs them line-by-line. Stable
+# for gron's canonical sorted format, so it only reports true
+# structural/value differences (not key order).
 #
 # Usage:
 #   gronx-diff file-a.json file-b.json
 #   cat a.json | gronx-diff - b.json
-#   gronx-diff <(curl -s https://a) <(curl -s https://b)
+#   cat pair.json | gronx-diff - -        # stdin materialized once; no diff
 #
 # Options:
-#   -h, --help   show this help and exit
+#   -h, --help   show this help and exit (accepted in any position)
+#   --           stop wrapper option parsing; remaining args go to inputs
 #
+# Exactly two inputs are required; `-` reads stdin (`- -` shares one read).
+# On gronx failure the wrapper exits with gronx's own exit code.
+#
+# Requires: gronx on PATH.
 # Exit: 0 identical, 1 different, 2+ on gronx/diff error.
 set -euo pipefail
 
 usage() {
-    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    cat <<'EOF'
+gronx-diff — semantic diff of two JSON documents using gronx's flat form.
+
+Flattens both inputs with `gronx` and diffs them line-by-line in the
+canonical sorted order, so only true structural/value differences show.
+
+Usage:
+  gronx-diff file-a.json file-b.json
+  cat a.json | gronx-diff - b.json
+  gronx-diff - -            # stdin is materialized once and diffed with itself
+
+Options:
+  -h, --help   show this help and exit (accepted in any position)
+  --           stop wrapper option parsing; remaining args go to inputs
+
+Notes:
+  Exactly two JSON inputs are required; `-` means stdin.
+  URL input requires gronx built with the `url` feature.
+  On gronx failure the wrapper exits with gronx's own exit code.
+
+Requires: gronx on PATH.
+Exit codes: 0 identical, 1 different, 2+ on gronx/diff error.
+EOF
     exit "${1:-0}"
 }
 
-case "${1:-}" in
-    -h|--help) usage 0 ;;
+inputs=()
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -h|--help) usage 0 ;;
+        --)
+            shift
+            while [ "$#" -gt 0 ]; do
+                inputs+=("$1"); shift
+            done
+            break
+            ;;
+        *)
+            inputs+=("$1"); shift
+            ;;
+    esac
+done
+
+if [ "${#inputs[@]}" -ne 2 ]; then
+    echo "gronx-diff: need exactly two JSON inputs (use '-' for stdin)" >&2
+    usage 2
+fi
+
+if ! command -v gronx >/dev/null 2>&1; then
+    echo "gronx-diff: gronx not found (install: cargo install gronx --locked)" >&2
+    exit 1
+fi
+
+# Flattening is the only gronx-dependent step; on error exit with gronx's
+# own code (its stderr already explains).
+a="${inputs[0]}"
+b="${inputs[1]}"
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "$tmpdir"' EXIT
+
+if [ "$a" = "-" ] && [ "$b" = "-" ]; then
+    # Read stdin once; diffing a file with itself is always empty.
+    gronx - >"$tmpdir/in" || exit $?
+    diff -u "$tmpdir/in" "$tmpdir/in"
+    exit $?
+fi
+
+flatten() {
+    local src="$1" dest="$2"
+    if [ "$src" = "-" ]; then
+        gronx - >"$dest" || exit $?
+    else
+        gronx "$src" >"$dest" || exit $?
+    fi
+}
+
+flatten "$a" "$tmpdir/a"
+flatten "$b" "$tmpdir/b"
+
+diff_rc=0
+diff -u "$tmpdir/a" "$tmpdir/b" || diff_rc=$?
+case "$diff_rc" in
+    0) exit 0 ;;
+    1) exit 1 ;;
+    *) echo "gronx-diff: diff error (exit $diff_rc)" >&2; exit 2 ;;
 esac
-
-[ "$#" -eq 2 ] || { echo "gronx-diff: need exactly two JSON inputs (use '-' for stdin)" >&2; usage 1; }
-
-# Flatten each side to a temp file; diff them. Preserve gronx exit codes on error.
-a="$(mktemp)"
-b="$(mktemp)"
-trap 'rm -f "$a" "$b"' EXIT
-
-if [ "$1" = "-" ]; then
-    gronx - <&0 >"$a" || { echo "gronx-diff: failed to flatten stdin" >&2; exit 2; }
-else
-    gronx "$1" >"$a" || { echo "gronx-diff: failed to flatten '$1'" >&2; exit 2; }
-fi
-
-if [ "$2" = "-" ]; then
-    gronx - >"$b" || { echo "gronx-diff: failed to flatten stdin" >&2; exit 2; }
-else
-    gronx "$2" >"$b" || { echo "gronx-diff: failed to flatten '$2'" >&2; exit 2; }
-fi
-
-diff -u "$a" "$b"
