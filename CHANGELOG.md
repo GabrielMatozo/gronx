@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Known limitation
+- **Flatten input memory is not yet streamed.** The CLI still parses the first
+  JSON value into a `serde_json::Value` before flattening, so peak RSS scales
+  with document size (~640 MiB for a 1M-item array). Output is already streamed;
+  only the input tree remains. A streaming visitor would drop this but needs a
+  deeper rewrite (sorted mode must buffer each object, and a streaming visitor
+  cannot replay a consumed stream), so it is deferred. Use `--stream` for
+  line-by-line input when memory matters.
+
 ## [0.4.2] - 2026-12-22
 
 ### Added
