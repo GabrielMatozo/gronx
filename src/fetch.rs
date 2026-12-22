@@ -24,6 +24,18 @@ use url::{Host, Url};
 use crate::{read_line_limited, GronxError, EXIT_FETCH_URL};
 
 /// User-Agent sent with URL requests.
+/// Returns the URL with any `user:password@` userinfo removed, for safe use in
+/// error messages and logs.
+fn redact(url: &Url) -> String {
+    if url.username().is_empty() && url.password().is_none() {
+        return url.as_str().to_string();
+    }
+    let mut out = url.clone();
+    let _ = out.set_username("");
+    let _ = out.set_password(None);
+    out.to_string()
+}
+
 const USER_AGENT: &str = concat!("gronx/", env!("CARGO_PKG_VERSION"));
 
 /// Maximum total response body size (10 MiB).
@@ -266,13 +278,13 @@ pub fn fetch_url(url: &str) -> Result<String, GronxError> {
             Err(ureq::Error::Status(code, _r)) => {
                 return Err(GronxError::new(
                     EXIT_FETCH_URL,
-                    format!("failed to fetch URL '{}': HTTP {code}", current.as_str()),
+                    format!("failed to fetch URL '{}': HTTP {code}", redact(&current)),
                 ));
             }
             Err(e) => {
                 return Err(GronxError::new(
                     EXIT_FETCH_URL,
-                    format!("failed to fetch URL '{}': {e}", current.as_str()),
+                    format!("failed to fetch URL '{}': {e}", redact(&current)),
                 ));
             }
         };
@@ -285,7 +297,7 @@ pub fn fetch_url(url: &str) -> Result<String, GronxError> {
                     EXIT_FETCH_URL,
                     format!(
                         "unsupported redirect status {status} for '{}'",
-                        current.as_str()
+                        redact(&current)
                     ),
                 ));
             }
@@ -294,7 +306,7 @@ pub fn fetch_url(url: &str) -> Result<String, GronxError> {
                     EXIT_FETCH_URL,
                     format!(
                         "redirect status {status} with no Location header for '{}'",
-                        current.as_str()
+                        redact(&current)
                     ),
                 )
             })?;
@@ -336,7 +348,7 @@ pub fn fetch_url(url: &str) -> Result<String, GronxError> {
         if !(200..300).contains(&status) {
             return Err(GronxError::new(
                 EXIT_FETCH_URL,
-                format!("failed to fetch URL '{}': HTTP {status}", current.as_str()),
+                format!("failed to fetch URL '{}': HTTP {status}", redact(&current)),
             ));
         }
 
@@ -480,5 +492,20 @@ mod tests {
     fn validate_rejects_missing_host() {
         let err = parse_url("http:///path").unwrap_err();
         assert!(err.message.contains("missing host"), "{}", err.message);
+    }
+
+    #[test]
+    fn redact_removes_userinfo() {
+        let u = Url::parse("http://alice:hunter2@example.com/path?q=1").unwrap();
+        let r = redact(&u);
+        assert!(!r.contains("alice"), "{r}");
+        assert!(!r.contains("hunter2"), "{r}");
+        assert!(r.contains("example.com"), "{r}");
+    }
+
+    #[test]
+    fn redact_keeps_plain_url() {
+        let u = Url::parse("https://example.com/a?b=1").unwrap();
+        assert_eq!(redact(&u), "https://example.com/a?b=1");
     }
 }

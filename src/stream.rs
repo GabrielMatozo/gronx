@@ -20,6 +20,7 @@
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::value::RawValue;
 use std::fmt;
+use std::str::FromStr;
 
 use crate::flatten::{VisitError, MAX_DEPTH};
 use crate::token::{Token, TokenType};
@@ -145,9 +146,20 @@ impl<'de> Visitor<'de> for &mut CheckVisitor {
         // An arbitrary-precision number arrives as a one-entry map; it is a
         // scalar, so it must not count as a nesting level.
         let first = map.next_key::<String>()?;
-        let Some(key) = first else { return Ok(()) };
+        let Some(key) = first else {
+            return Ok(());
+        };
         if key == NUMBER_TOKEN {
-            map.next_value::<IgnoredAny>()?;
+            let text = map.next_value::<String>()?;
+            // Reject forged payloads: a real arbitrary-precision number is a
+            // single-entry map whose value is a valid JSON number lexeme.
+            serde_json::Number::from_str(&text).map_err(de::Error::custom)?;
+            // There must be no sibling fields.
+            if map.next_key::<IgnoredAny>()?.is_some() {
+                return Err(de::Error::custom(
+                    "invalid arbitrary-precision number: unexpected extra field",
+                ));
+            }
             return Ok(());
         }
         self.enter::<M::Error>()?;
@@ -365,6 +377,17 @@ where
         };
         if first_key == NUMBER_TOKEN {
             let text = map.next_value::<String>()?;
+            // Reject forged payloads: must be a single-entry map with a valid
+            // JSON number lexeme. (The check pass also rejects, but the emit
+            // pass defends in depth.)
+            if serde_json::Number::from_str(&text).is_err() {
+                return Err(de::Error::custom("invalid arbitrary-precision number"));
+            }
+            if map.next_key::<IgnoredAny>()?.is_some() {
+                return Err(de::Error::custom(
+                    "invalid arbitrary-precision number: unexpected extra field",
+                ));
+            }
             return emit_number(path, emit, emit_err, &text);
         }
 
@@ -614,5 +637,32 @@ mod tests {
         })
         .unwrap();
         assert_eq!(count, 100);
+    }
+
+    #[test]
+    fn forged_arbitrary_precision_number_is_rejected() {
+        // The internal serde_json key must not be accepted as a number when the
+        // payload is not a real arbitrary-precision number.
+        let bad = [
+            r#"{"$serde_json::private::Number":"1;\njson.evil = true"}"#,
+            r#"{"$serde_json::private::Number":"1x"}"#,
+            r#"{"$serde_json::private::Number":"\u001b[31mred"}"#,
+            r#"{"$serde_json::private::Number":"1","x":2}"#,
+        ];
+        for input in bad {
+            let mut out = Vec::new();
+            let r = flatten_str(input, true, &mut |s: &[Token]| {
+                out.push(statement_to_string(s));
+                Ok::<(), ()>(())
+            });
+            assert!(r.is_err(), "forged payload should be rejected: {input}");
+            // For the "extra field" case the validation pass may accept structure
+            // but emit must reject; ensure we never emit the forged number.
+            assert!(
+                !out.iter()
+                    .any(|l| l.contains("json.evil") || l.starts_with("json = 1x")),
+                "must not emit forged output for {input}: {out:?}"
+            );
+        }
     }
 }

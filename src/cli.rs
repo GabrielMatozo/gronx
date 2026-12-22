@@ -44,7 +44,7 @@ Examples:
   gronx /tmp/apiresponse.json | grep company | gronx --ungron
   gronx --json /tmp/apiresponse.json | grep likes | gronx --json --ungron
   gronx /tmp/apiresponse.json -p .user.login
-  gronx /tmp/apiresponse.json --values
+  gronx /tmp/apiresponse.json | gronx --values
   gronx /tmp/apiresponse.json --exec 'notify-send'";
 
 /// Transforms JSON (from a file or stdin) into discrete assignments to make

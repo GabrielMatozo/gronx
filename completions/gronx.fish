@@ -1,7 +1,6 @@
 complete -c gronx -s e -l exec -d 'Execute CMD for each output line; a {} placeholder is replaced with the line, otherwise the line is passed as the last argument' -r
 complete -c gronx -s p -l path -d 'Select only the subtree at PATH (e.g. .user.name, .items[0].id, .. )' -r
 complete -c gronx -s F -l filter -d 'Keep only values containing the fixed string FIXED' -r
-complete -c gronx -s E -l regex -d 'Keep only values matching the regular expression REGEX' -r
 complete -c gronx -l generate-completion -d 'Generate shell completion script' -r
 complete -c gronx -s V -l version -d 'Print version'
 complete -c gronx -s u -l ungron -d 'Reverse the operation (turn assignments back into JSON)'

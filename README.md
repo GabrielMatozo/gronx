@@ -9,7 +9,7 @@
   <a href="https://crates.io/crates/gronx"><img src="https://img.shields.io/crates/d/gronx?style=flat-square" alt="Crates.io downloads" /></a>
   <a href="https://github.com/GabrielMatozo/gronx/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GabrielMatozo/gronx/ci.yml?style=flat-square&label=CI&logo=github" alt="CI status" /></a>
   <img src="https://img.shields.io/crates/l/gronx?style=flat-square&color=blue" alt="License" />
-  <img src="https://img.shields.io/badge/MSRV-1.85%2B-orange?style=flat-square" alt="MSRV" />
+  <img src="https://img.shields.io/badge/MSRV-1.88%2B-orange?style=flat-square" alt="MSRV" />
 </p>
 
 <p align="center">
@@ -192,8 +192,8 @@ every release.
 
 ### Minimum supported Rust version
 
-`gronx` builds on **Rust 1.85+**. The MSRV is pinned by `rust-version` in
-`Cargo.toml` (current dependencies require 1.85) and verified in CI.
+`gronx` builds on **Rust 1.88+**. The MSRV is pinned by `rust-version` in
+`Cargo.toml` (current dependency graph requires 1.88) and verified in CI.
 
 ---
 
@@ -407,7 +407,7 @@ Known differences and inherited leniencies:
 
 - **Duplicate keys:** the last value wins (`{"a":1,"a":2}` → `json.a = 2;`), same as gron/Go's decoder.
 - **Trailing content:** only the first JSON value is read; anything after it is ignored, matching Go's `json.Decoder`. Use `gronx-validate` if you need strict single-document input.
-- **Number lexemes:** normalized like gron (`1E5` → `1e5`, a leading `+` in the exponent is dropped, `-0` preserved). The value is unchanged, only the textual form.
+- **Number lexemes:** gronx normalizes the exponent form (`1E5` → `1e5`, a leading `+` in the exponent is dropped, `-0` preserved). The numeric value is unchanged, but the textual lexeme may differ from Go gron's raw lexeme.
 - **Quoted-key ordering:** keys that need bracket notation are sorted by their escaped text, so `json["a b"]` sorts by `"a b"` (with quotes) as gron does.
 - **Unquoted-key reserved words:** gronx uses the same ES5 reserved set as gron, so `json.let` / `json.class` stay unquoted (they are valid in member access). Newer JS keywords are not quoted, matching gron.
 

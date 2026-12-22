@@ -72,6 +72,13 @@ while [ "$#" -gt 0 ]; do
                 data_file="$1"; have_data=1; shift
             done
             ;;
+        -)
+            if [ "$have_data" -eq 1 ]; then
+                echo "gronx-validate: unexpected argument '$1' (expected one data file)" >&2
+                exit 2
+            fi
+            data_file="-"; have_data=1; shift
+            ;;
         -*)
             echo "gronx-validate: unknown option '$1' (try --help)" >&2
             exit 2

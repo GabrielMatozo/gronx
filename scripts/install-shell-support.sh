@@ -171,6 +171,35 @@ install_completions() {
     echo "  installed completions for $sh -> $dest"
 }
 
+# Portable install: some BSD/macOS install(1) lacks -D.
+ensure_install() {
+    local mode_arg="" src="" dest=""
+    if [ "$#" -eq 3 ]; then
+        mode_arg="$1"; src="$2"; dest="$3"
+    elif [ "$#" -eq 2 ]; then
+        src="$1"; dest="$2"
+    else
+        echo "install-shell-support: internal install usage error" >&2
+        return 1
+    fi
+    local err
+    if err=$(install ${mode_arg:+$mode_arg} -D "$src" "$dest" 2>&1); then
+        return 0
+    fi
+    if printf '%s' "$err" | grep -q "invalid option"; then
+        mkdir -p "$(dirname "$dest")"
+        if [ -n "$mode_arg" ]; then
+            install "$mode_arg" "$src" "$dest"
+        else
+            install "$src" "$dest"
+        fi
+        return 0
+    fi
+    printf '%s
+' "$err" >&2
+    return 1
+}
+
 install_man() {
     local dest man_base=""
     if [ "$install_root" = "system" ]; then
@@ -190,47 +219,6 @@ install_man() {
         dest="$XDG_DATA_HOME/man/man1"
     fi
     ensure_install -Dm644 "$man_page" "$dest/gronx.1"
-    echo "  installed man page -> $dest/gronx.1"
-}
-
-# Helper to install with -D if supported, otherwise mkdir + install
-ensure_install() {
-    # Try install -D first; if it fails with "invalid option -- 'D'", fall back to mkdir+install
-    if install -Dm644 /dev/null /dev/null 2>/dev/null; then
-        install "$@"
-    else
-        # Check if the error was about -D option
-        if install -Dm644 /dev/null /dev/null 2>&1 | grep -q "invalid option -- 'D'"; then
-            # Positional args: $1 = mode (-Dm644), $2 = source, $3 = dest.
-            local src="$2" dest="$3"
-            mkdir -p "$(dirname "$dest")"
-            /usr/bin/install -m644 "$src" "$dest"
-        else
-            # Some other error, propagate it
-            install "$@"
-        fi
-    fi
-}
-
-install_man() {
-    local dest man_base=""
-    if [ "$install_root" = "system" ]; then
-        # Use only the FIRST usable component of MANPATH (it is a ':'-separated
-        # list; concatenating the whole thing would create literal ':' dirs).
-        local mp
-        IFS=':' read -ra mp <<< "${MANPATH:-}"
-        for man_base in "${mp[@]}"; do
-            if [ -n "$man_base" ] && [ "${man_base:0:1}" = "/" ]; then
-                break
-            fi
-            man_base=""
-        done
-        [ -z "$man_base" ] && man_base="/usr/share/man"
-        dest="$man_base/man1"
-    else
-        dest="$XDG_DATA_HOME/man/man1"
-    fi
-    install -Dm644 "$man_page" "$dest/gronx.1"
     echo "  installed man page -> $dest/gronx.1"
 }
 

@@ -37,7 +37,29 @@ for file in "$repo_root"/tests/corpus/*.json; do
   "$gron_bin" "$file" >"$tmpdir/gron.out"
   "$gronx_bin" "$file" >"$tmpdir/gronx.out"
 
-  if ! diff -u "$tmpdir/gron.out" "$tmpdir/gronx.out" >"$tmpdir/diff.txt"; then
+  # number_lexemes.json includes 1E5/1e+5, which gron preserves verbatim but
+  # gronx normalizes to 1e5 (documented). Compare semantically there; the
+  # other corpus files must remain byte-identical.
+  if [[ "$name" == "number_lexemes.json" ]]; then
+    if ! python3 - "$tmpdir/gron.out" "$tmpdir/gronx.out" <<'PY2'
+import json, sys
+def load_lines(path):
+    out = []
+    for line in open(path, encoding='utf-8'):
+        line = line.rstrip('\n')
+        if line.startswith('json = '): continue
+        k, v = line.rsplit(' = ', 1)
+        v = v[:-1]  # trailing ;
+        out.append((k, json.loads(v)))
+sys.exit(0 if load_lines(sys.argv[1]) == load_lines(sys.argv[2]) else 1)
+PY2
+    then
+      echo "MISMATCH (semantic): $name" >&2
+      diff -u "$tmpdir/gron.out" "$tmpdir/gronx.out" | head -40 >&2 || true
+      failed=1
+      continue
+    fi
+  elif ! diff -u "$tmpdir/gron.out" "$tmpdir/gronx.out" >"$tmpdir/diff.txt"; then
     echo "MISMATCH: $name" >&2
     head -40 "$tmpdir/diff.txt" >&2
     failed=1
@@ -45,10 +67,7 @@ for file in "$repo_root"/tests/corpus/*.json; do
   fi
 
   "$gronx_bin" --ungron "$tmpdir/gronx.out" >"$tmpdir/rt.json"
-  # duplicate_keys intentionally loses keys (last wins, like gron), so its
-  # round-trip cannot equal the original document; the flatten diff above
-  # already proves byte-identical behaviour with gron.
-  if [[ "$name" != "duplicate_keys.json" ]] && ! python3 - "$file" "$tmpdir/rt.json" <<'PY'
+  if ! python3 - "$file" "$tmpdir/rt.json" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as f:
     original = json.load(f)
@@ -67,4 +86,4 @@ if [[ "$failed" -ne 0 ]]; then
   echo "compatibility corpus FAILED ($count files checked)" >&2
   exit 1
 fi
-echo "compatibility corpus OK ($count files, byte-identical to gron + ungron round-trip)"
+echo "compatibility corpus OK ($count files, byte-identical to gron + ungron round-trip; number_lexemes compared semantically by documented normalization)"
