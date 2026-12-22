@@ -159,7 +159,7 @@ Linux (musl), macOS, and Windows via GitHub Releases.
 | cargo-binstall | `cargo binstall gronx` | ✅ works via prebuilt release assets |
 | Prebuilt binaries | [Releases — latest](https://github.com/GabrielMatozo/gronx/releases/latest) | ✅ Linux/macOS/Windows archives |
 | Nix flake | `nix run github:GabrielMatozo/gronx` | ✅ flake at repo root |
-| Homebrew / Linuxbrew | `brew install --formula ./packaging/homebrew/gronx.rb` | 📦 formula in repo (tap pending) |
+| Homebrew / Linuxbrew | `brew tap GabrielMatozo/gronx && brew install gronx` | ✅ tap published (`packaging/homebrew/gronx.rb`) |
 | Arch (AUR) | `makepkg -si` in `packaging/aur/` | 📦 PKGBUILD in repo (AUR pending) |
 
 </details>

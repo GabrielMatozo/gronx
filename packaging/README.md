@@ -23,9 +23,9 @@ installed binary actually accepts.
 `packaging/homebrew/gronx.rb` is a source-build formula that installs the
 binary, completions, man page, and wrapper scripts.
 
-To publish it, create the tap repository
-`GabrielMatozo/homebrew-gronx` and copy the formula to
-`Formula/gronx.rb`:
+The tap repository `GabrielMatozo/homebrew-gronx` publishes this formula at
+`Formula/gronx.rb`. After running `scripts/update-packaging.sh`, copy the
+refreshed formula there and push:
 
 ```console
 $ brew tap GabrielMatozo/gronx

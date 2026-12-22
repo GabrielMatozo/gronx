@@ -147,7 +147,9 @@ Maintainer-only. Follow this order (version tag first, publish second):
    ```
 5. **Refresh packaging** (`scripts/update-packaging.sh X.Y.Z`) for the new tag
    and crate digests, regenerate `packaging/aur/.SRCINFO` with
-   `makepkg --printsrcinfo > packaging/aur/.SRCINFO`, and commit. `packaging/`
+   `makepkg --printsrcinfo > packaging/aur/.SRCINFO`, copy
+   `packaging/homebrew/gronx.rb` to `Formula/gronx.rb` in the
+   `GabrielMatozo/homebrew-gronx` tap, and commit/push both. `packaging/`
    and `flake.nix` are excluded from the published crate, so this step can
    happen after `cargo publish` without leaving stale files on crates.io.
 6. **Smoke-check the release**: `gronx --version`, `gronx --generate-completion bash`,
