@@ -21,6 +21,8 @@ _gronx() {
 '--path=[Select only the subtree at PATH (e.g. .user.name, .items\[0\].id, .. )]:PATH:_default' \
 '-F+[Keep only values containing the fixed string FIXED]:FIXED:_default' \
 '--filter=[Keep only values containing the fixed string FIXED]:FIXED:_default' \
+'-E+[Keep only values matching the regular expression REGEX]:REGEX:_default' \
+'--regex=[Keep only values matching the regular expression REGEX]:REGEX:_default' \
 '--generate-completion=[Generate shell completion script]:SHELL:_default' \
 '-V[Print version]' \
 '--version[Print version]' \

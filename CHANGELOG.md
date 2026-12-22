@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-22
+
 ### Changed
 - **Flatten input is streamed.** The CLI no longer parses the whole document
   into a `serde_json::Value` before flattening: `gronx::stream::flatten_str`

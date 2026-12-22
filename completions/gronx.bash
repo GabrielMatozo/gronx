@@ -23,7 +23,7 @@ _gronx() {
 
     case "${cmd}" in
         gronx)
-            opts="-V -u -v -c -m -s -j -n -e -p -F -h --version --ungron --value --values --colorize --monochrome --stream --json --no-sort --exec --path --filter --generate-completion --generate-man --help"
+            opts="-V -u -v -c -m -s -j -n -e -p -F -E -h --version --ungron --value --values --colorize --monochrome --stream --json --no-sort --exec --path --filter --regex --generate-completion --generate-man --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -50,6 +50,14 @@ _gronx() {
                     return 0
                     ;;
                 -F)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --regex)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                -E)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;

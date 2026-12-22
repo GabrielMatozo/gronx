@@ -27,6 +27,8 @@ Register-ArgumentCompleter -Native -CommandName 'gronx' -ScriptBlock {
             [CompletionResult]::new('--path', '--path', [CompletionResultType]::ParameterName, 'Select only the subtree at PATH (e.g. .user.name, .items[0].id, .. )')
             [CompletionResult]::new('-F', '-F ', [CompletionResultType]::ParameterName, 'Keep only values containing the fixed string FIXED')
             [CompletionResult]::new('--filter', '--filter', [CompletionResultType]::ParameterName, 'Keep only values containing the fixed string FIXED')
+            [CompletionResult]::new('-E', '-E ', [CompletionResultType]::ParameterName, 'Keep only values matching the regular expression REGEX')
+            [CompletionResult]::new('--regex', '--regex', [CompletionResultType]::ParameterName, 'Keep only values matching the regular expression REGEX')
             [CompletionResult]::new('--generate-completion', '--generate-completion', [CompletionResultType]::ParameterName, 'Generate shell completion script')
             [CompletionResult]::new('-V', '-V ', [CompletionResultType]::ParameterName, 'Print version')
             [CompletionResult]::new('--version', '--version', [CompletionResultType]::ParameterName, 'Print version')

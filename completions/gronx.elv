@@ -24,6 +24,8 @@ set edit:completion:arg-completer[gronx] = {|@words|
             cand --path 'Select only the subtree at PATH (e.g. .user.name, .items[0].id, .. )'
             cand -F 'Keep only values containing the fixed string FIXED'
             cand --filter 'Keep only values containing the fixed string FIXED'
+            cand -E 'Keep only values matching the regular expression REGEX'
+            cand --regex 'Keep only values matching the regular expression REGEX'
             cand --generate-completion 'Generate shell completion script'
             cand -V 'Print version'
             cand --version 'Print version'

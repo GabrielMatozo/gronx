@@ -1,10 +1,10 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH gronx 1  "gronx 0.4.2" 
+.TH gronx 1  "gronx 0.4.3" 
 .SH NAME
 gronx \- Transform JSON (from a file or stdin) into discrete assignments to make it greppable
 .SH SYNOPSIS
-\fBgronx\fR [\fB\-V\fR|\fB\-\-version\fR] [\fB\-u\fR|\fB\-\-ungron\fR] [\fB\-v\fR|\fB\-\-values\fR] [\fB\-c\fR|\fB\-\-colorize\fR] [\fB\-m\fR|\fB\-\-monochrome\fR] [\fB\-s\fR|\fB\-\-stream\fR] [\fB\-j\fR|\fB\-\-json\fR] [\fB\-n\fR|\fB\-\-no\-sort\fR] [\fB\-e\fR|\fB\-\-exec\fR] [\fB\-p\fR|\fB\-\-path\fR] [\fB\-F\fR|\fB\-\-filter\fR] [\fB\-\-generate\-completion\fR] [\fB\-\-generate\-man\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIFILE\fR] 
+\fBgronx\fR [\fB\-V\fR|\fB\-\-version\fR] [\fB\-u\fR|\fB\-\-ungron\fR] [\fB\-v\fR|\fB\-\-values\fR] [\fB\-c\fR|\fB\-\-colorize\fR] [\fB\-m\fR|\fB\-\-monochrome\fR] [\fB\-s\fR|\fB\-\-stream\fR] [\fB\-j\fR|\fB\-\-json\fR] [\fB\-n\fR|\fB\-\-no\-sort\fR] [\fB\-e\fR|\fB\-\-exec\fR] [\fB\-p\fR|\fB\-\-path\fR] [\fB\-F\fR|\fB\-\-filter\fR] [\fB\-E\fR|\fB\-\-regex\fR] [\fB\-\-generate\-completion\fR] [\fB\-\-generate\-man\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIFILE\fR] 
 .SH DESCRIPTION
 Transform JSON (from a file or stdin) into discrete assignments to make it greppable
 .SH OPTIONS
@@ -42,6 +42,9 @@ Select only the subtree at PATH (e.g. .user.name, .items[0].id, .. )
 \fB\-F\fR, \fB\-\-filter\fR \fI<FIXED>\fR
 Keep only values containing the fixed string FIXED
 .TP
+\fB\-E\fR, \fB\-\-regex\fR \fI<REGEX>\fR
+Keep only values matching the regular expression REGEX
+.TP
 \fB\-\-generate\-completion\fR \fI<SHELL>\fR
 Generate shell completion script
 .TP
@@ -73,4 +76,4 @@ Examples:
   gronx /tmp/apiresponse.json \-\-values
   gronx /tmp/apiresponse.json \-\-exec \*(Aqnotify\-send\*(Aq
 .SH VERSION
-v0.4.2
+v0.4.3
