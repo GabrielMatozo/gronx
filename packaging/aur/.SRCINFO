@@ -1,13 +1,13 @@
 pkgbase = gronx
 	pkgdesc = A fast, safe Rust port of gron: make JSON greppable
-	pkgver = 0.4.4
+	pkgver = 0.4.5
 	pkgrel = 1
 	url = https://github.com/GabrielMatozo/gronx
 	arch = x86_64
 	arch = aarch64
 	license = MIT
 	makedepends = cargo
-	source = https://static.crates.io/crates/gronx/gronx-0.4.4.crate
-	sha256sums = 0c00fddf3e8f58f5cf9404a6bbab53df4e04c9f4620ff721725ef9fa92ac775d
+	source = https://static.crates.io/crates/gronx/gronx-0.4.5.crate
+	sha256sums = 3e75903c5bef057185e4a65309e1c301a065e0c9affbf08ffebba94bd0984b4b
 
 pkgname = gronx
