@@ -17,8 +17,8 @@ _gronx() {
     _arguments "${_arguments_options[@]}" : \
 '-e+[Execute CMD for each output line; a {} placeholder is replaced with the line, otherwise the line is passed as the last argument]:CMD:_default' \
 '--exec=[Execute CMD for each output line; a {} placeholder is replaced with the line, otherwise the line is passed as the last argument]:CMD:_default' \
-'-p+[Select only the subtree at PATH (e.g. .user.name, .items\[0\].id, .. )]:PATH:_default' \
-'--path=[Select only the subtree at PATH (e.g. .user.name, .items\[0\].id, .. )]:PATH:_default' \
+'-p+[Select only the subtree at PATH (e.g. \`.user.name\`, \`.items\[0\].id\`, \`..\`)]:PATH:_default' \
+'--path=[Select only the subtree at PATH (e.g. \`.user.name\`, \`.items\[0\].id\`, \`..\`)]:PATH:_default' \
 '-F+[Keep only values containing the fixed string FIXED]:FIXED:_default' \
 '--filter=[Keep only values containing the fixed string FIXED]:FIXED:_default' \
 '--generate-completion=[Generate shell completion script]:SHELL:_default' \

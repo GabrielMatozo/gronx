@@ -1,6 +1,6 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH gronx 1  "gronx 0.4.4" 
+.TH gronx 1  "gronx 0.4.5" 
 .SH NAME
 gronx \- Transform JSON (from a file or stdin) into discrete assignments to make it greppable
 .SH SYNOPSIS
@@ -37,7 +37,7 @@ Don\*(Aqt sort output (preserves JSON document order; faster)
 Execute CMD for each output line; a {} placeholder is replaced with the line, otherwise the line is passed as the last argument
 .TP
 \fB\-p\fR, \fB\-\-path\fR \fI<PATH>\fR
-Select only the subtree at PATH (e.g. .user.name, .items[0].id, .. )
+Select only the subtree at PATH (e.g. `.user.name`, `.items[0].id`, `..`)
 .TP
 \fB\-F\fR, \fB\-\-filter\fR \fI<FIXED>\fR
 Keep only values containing the fixed string FIXED
@@ -73,4 +73,4 @@ Examples:
   gronx /tmp/apiresponse.json | gronx \-\-values
   gronx /tmp/apiresponse.json \-\-exec \*(Aqnotify\-send\*(Aq
 .SH VERSION
-v0.4.4
+v0.4.5

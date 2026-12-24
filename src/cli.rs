@@ -96,7 +96,7 @@ pub struct Cli {
     #[arg(short = 'e', long = "exec", value_name = "CMD")]
     pub exec: Option<String>,
 
-    /// Select only the subtree at PATH (e.g. .user.name, .items[0].id, .. )
+    /// Select only the subtree at PATH (e.g. `.user.name`, `.items[0].id`, `..`).
     #[arg(short = 'p', long = "path", value_name = "PATH")]
     pub path: Option<String>,
 

@@ -1,6 +1,6 @@
 [package]
 name = "gronx"
-version = "0.4.4"
+version = "0.4.5"
 edition = "2021"
 rust-version = "1.88"
 description = "A Rust port of gron: flatten JSON (from a file or stdin) into greppable assignments and rebuild it with --ungron"
@@ -8,7 +8,6 @@ license = "MIT"
 authors = ["GabrielMatozo"]
 readme = "README.md"
 repository = "https://github.com/GabrielMatozo/gronx"
-homepage = "https://github.com/GabrielMatozo/gronx"
 documentation = "https://docs.rs/gronx"
 keywords = ["json", "cli", "gron", "grep", "flatten"]
 categories = ["command-line-utilities", "development-tools", "text-processing"]

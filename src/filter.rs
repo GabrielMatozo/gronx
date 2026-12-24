@@ -77,14 +77,19 @@ impl PathQuery {
                 continue;
             }
             if bytes[i] == b'[' {
-                let rel = input[i + 1..]
-                    .find(']')
+                let rel = bracket_end(&input[i + 1..])
                     .ok_or_else(|| format!("unclosed '[' in path query '{input}'"))?;
                 let inner = input[i + 1..i + 1 + rel].trim();
                 if !inner.is_empty() && inner.bytes().all(|c| c.is_ascii_digit()) {
                     let idx: usize = inner.parse().map_err(|_| {
                         format!("invalid array index '{inner}' in path query '{input}'")
                     })?;
+                    if idx >= crate::ungron::MAX_ARRAY_INDEX {
+                        return Err(format!(
+                            "array index {idx} is too large (maximum is {}) in path query '{input}'",
+                            crate::ungron::MAX_ARRAY_INDEX
+                        ));
+                    }
                     push_seg(&mut segments, QuerySeg::Exact(PathSeg::Index(idx)), input)?;
                 } else {
                     // A quoted key must be a valid JSON string; a bare word is
@@ -152,6 +157,32 @@ fn unquote(s: &str) -> String {
     }
 }
 
+/// Returns the byte offset of the `]` that closes a `[` group whose inner
+/// text starts at the beginning of `s`, skipping `]` inside a JSON string.
+///
+/// gron emits `json["a]b"]` for a key containing `]`, so a plain search for
+/// the first `]` would split the key.
+fn bracket_end(s: &str) -> Option<usize> {
+    let mut in_string = false;
+    let mut escaped = false;
+    for (i, c) in s.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
+        } else if c == ']' {
+            return Some(i);
+        }
+    }
+    None
+}
+
 /// Extracts the path segments of a statement, ignoring the leading `json`
 /// bare token (or a leading `.`), stopping at the `=` sign.
 #[must_use]
@@ -180,7 +211,7 @@ pub fn statement_segments(s: &[Token]) -> Vec<PathSeg> {
                 if let Some(next) = s.get(i + 1) {
                     match next.typ {
                         TokenType::NumericKey => {
-                            segs.push(PathSeg::Index(next.text.parse().unwrap_or(0)));
+                            segs.push(PathSeg::Index(next.text.parse().unwrap_or(usize::MAX)));
                             i += 3;
                             continue;
                         }
@@ -343,11 +374,13 @@ impl Filter {
     pub fn matches_stream(&self, s: &[Token]) -> bool {
         if let Some(q) = &self.path {
             let segs = statement_segments(s);
-            let mut skipped = segs.clone();
-            if !skipped.is_empty() && matches!(skipped[0], PathSeg::Index(_)) {
-                skipped.remove(0);
-            }
-            if !match_prefix(&q.segments, &segs) && !match_prefix(&q.segments, &skipped) {
+            // Match the full path, or the path without the leading synthetic
+            // stream index. Slices avoid cloning the path for every statement.
+            let matched = match_prefix(&q.segments, &segs)
+                || (!segs.is_empty()
+                    && matches!(segs[0], PathSeg::Index(_))
+                    && match_prefix(&q.segments, &segs[1..]));
+            if !matched {
                 return false;
             }
         }
@@ -536,6 +569,24 @@ mod tests {
         assert!(PathQuery::parse("[\"a\"x]").is_err()); // trailing junk inside quotes
         assert!(PathQuery::parse("[\"a\"]").is_ok());
         assert!(PathQuery::parse(".items[0]").is_ok());
+    }
+
+    #[test]
+    fn quoted_key_with_bracket_is_parsed() {
+        // gron emits json["a]b"] for this key, so the query must parse too.
+        let q = PathQuery::parse("[\"a]b\"]").expect("quoted key with ] must parse");
+        let s = statement_from_string("json[\"a]b\"] = 1;");
+        assert!(match_prefix(&q.segments, &statement_segments(&s)));
+    }
+
+    #[test]
+    fn overflowing_statement_index_never_matches_zero() {
+        // A numeric key too large for usize must not collapse to Index(0).
+        let s = statement_from_string("json[99999999999999999999] = 1;");
+        let segs = statement_segments(&s);
+        assert_eq!(segs, vec![PathSeg::Index(usize::MAX)]);
+        let q = PathQuery::parse(".[0]").unwrap();
+        assert!(!match_prefix(&q.segments, &segs));
     }
 
     #[test]

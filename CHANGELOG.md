@@ -5,7 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.5] - 2026-12-23
+
+### Fixed
+- **Ungron memory amplification.** A single array index is capped, but nesting
+  multiplies it: `json[999999]` repeated 12 times peaked at ~1 GiB from ~200
+  bytes of input, and 60 levels aborted on allocation failure. The builder now
+  charges a document-wide cell budget (`MAX_UNGRON_CELLS`), so hostile nesting
+  fails with a clean error instead of exhausting memory.
+- **Silent value loss when descending into a scalar.** `json.a = 9;` followed by
+  `json.a.b = 1;` silently dropped the `9`. Descending into an existing scalar
+  is now a fatal "cannot merge" error (both key/index descent orders).
+- **`-p` with a quoted key containing `]`.** gron emits `json["a]b"]` for such
+  a key, but the query parser split at the first `]`. It now skips `]` inside a
+  JSON string.
+- **`-p` and an overflowing array index.** A numeric key too large for `usize`
+  collapsed to index `0`, so `-p .[0]` matched it. It now never matches, and
+  an oversized `-p` index is rejected.
+- **Trailing garbage after a value is now rejected.** `json.a = true false;`,
+  `json.a = true json.b = 2;`, and `json.a = 1;;` were silently dropped after
+  the first value; the lexer now reports them as invalid. A line ending in a
+  value without the optional `;` is still accepted (matching `-v`).
+- **`matches_stream` cloned the path for every statement** to drop the leading
+  stream index; it now matches on slices.
+
+### Changed
+- Removed the redundant `homepage` manifest field (same URL as `repository`).
 
 ## [0.4.4] - 2026-12-22
 

@@ -23,8 +23,8 @@ Register-ArgumentCompleter -Native -CommandName 'gronx' -ScriptBlock {
         'gronx' {
             [CompletionResult]::new('-e', '-e', [CompletionResultType]::ParameterName, 'Execute CMD for each output line; a {} placeholder is replaced with the line, otherwise the line is passed as the last argument')
             [CompletionResult]::new('--exec', '--exec', [CompletionResultType]::ParameterName, 'Execute CMD for each output line; a {} placeholder is replaced with the line, otherwise the line is passed as the last argument')
-            [CompletionResult]::new('-p', '-p', [CompletionResultType]::ParameterName, 'Select only the subtree at PATH (e.g. .user.name, .items[0].id, .. )')
-            [CompletionResult]::new('--path', '--path', [CompletionResultType]::ParameterName, 'Select only the subtree at PATH (e.g. .user.name, .items[0].id, .. )')
+            [CompletionResult]::new('-p', '-p', [CompletionResultType]::ParameterName, 'Select only the subtree at PATH (e.g. `.user.name`, `.items[0].id`, `..`)')
+            [CompletionResult]::new('--path', '--path', [CompletionResultType]::ParameterName, 'Select only the subtree at PATH (e.g. `.user.name`, `.items[0].id`, `..`)')
             [CompletionResult]::new('-F', '-F ', [CompletionResultType]::ParameterName, 'Keep only values containing the fixed string FIXED')
             [CompletionResult]::new('--filter', '--filter', [CompletionResultType]::ParameterName, 'Keep only values containing the fixed string FIXED')
             [CompletionResult]::new('--generate-completion', '--generate-completion', [CompletionResultType]::ParameterName, 'Generate shell completion script')
