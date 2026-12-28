@@ -609,5 +609,3 @@ $ cargo test            # unit + integration + doctests
 ## License
 
 MIT — see [LICENSE](LICENSE).
-<p align="center">
-  
