@@ -566,6 +566,7 @@ fn given_values_on_bare_json_word_when_gronned_then_fails_cleanly() {
 // and each output line is passed as the final argument.
 // Here `sh -c 'echo got: "$0"'` receives the gron line as `$0`, proving the
 // arg (with quotes preserved) reaches the child.
+#[cfg(unix)]
 #[test]
 fn given_exec_flag_with_args_and_quotes_when_gronned_then_passes_line_as_arg() {
     let output = run_with_stdin(&["-e", r#"sh -c 'echo got: "$0"'"#], r#"{"a":1}"#);
@@ -577,6 +578,7 @@ fn given_exec_flag_with_args_and_quotes_when_gronned_then_passes_line_as_arg() {
 }
 
 // --exec with failing command exits with code 7
+#[cfg(unix)]
 #[test]
 fn given_exec_flag_with_failing_command_when_gronned_then_exits_code_7() {
     let output = run_with_stdin(&["-e", "false"], r#"{"a":1}"#);

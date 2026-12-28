@@ -5,19 +5,73 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.5] - 2026-12-23
+
+### Fixed
+- **Ungron memory amplification.** A single array index is capped, but nesting
+  multiplies it: `json[999999]` repeated 12 times peaked at ~1 GiB from ~200
+  bytes of input, and 60 levels aborted on allocation failure. The builder now
+  charges a document-wide cell budget (`MAX_UNGRON_CELLS`), so hostile nesting
+  fails with a clean error instead of exhausting memory.
+- **Silent value loss when descending into a scalar.** `json.a = 9;` followed by
+  `json.a.b = 1;` silently dropped the `9`. Descending into an existing scalar
+  is now a fatal "cannot merge" error (both key/index descent orders).
+- **`-p` with a quoted key containing `]`.** gron emits `json["a]b"]` for such
+  a key, but the query parser split at the first `]`. It now skips `]` inside a
+  JSON string.
+- **`-p` and an overflowing array index.** A numeric key too large for `usize`
+  collapsed to index `0`, so `-p .[0]` matched it. It now never matches, and
+  an oversized `-p` index is rejected.
+- **Trailing garbage after a value is now rejected.** `json.a = true false;`,
+  `json.a = true json.b = 2;`, and `json.a = 1;;` were silently dropped after
+  the first value; the lexer now reports them as invalid. A line ending in a
+  value without the optional `;` is still accepted (matching `-v`).
+- **`matches_stream` cloned the path for every statement** to drop the leading
+  stream index; it now matches on slices.
+
+### Changed
+- Removed the redundant `homepage` manifest field (same URL as `repository`).
+
+## [0.4.4] - 2026-12-22
+
+### Fixed
+- **Streaming flatten: forged arbitrary-precision numbers.** With
+  `arbitrary_precision`, serde_json represents a number as a one-entry map
+  keyed by a private name. The streamed flatten trusted that shape, so an input
+  object using that key could inject a fake statement (`json.evil = true`) or an
+  invalid number (`1x`) into the output with exit 0. It now accepts the shape
+  only when the payload is a valid JSON number with no sibling fields.
+- **`--exec` no longer inherits stdin.** A child that read stdin could consume
+  gronx's own input (e.g. `--stream --exec 'sh -c "cat"'` broke the stream).
+- **`install-shell-support.sh`**: portable fallback when `install(1)` lacks
+  `-D` (BSD/macOS), no longer defeated by `set -o pipefail`, and a duplicated
+  `install_man` definition removed.
+- **`gronx-validate`** accepts `-` as the data file (stdin), matching its help.
+- **Help example**: `--values` is shown in a pipeline, since it reads gron
+  statements, not JSON.
+
+### Changed
+- **MSRV is now 1.88** (the dependency graph already required it in
+  `--all-features` builds).
+- **CI corpus**: `number_lexemes.json` is compared semantically with gron
+  (gronx normalizes the exponent lexeme by design); other files stay
+  byte-identical.
+- **Completions and man page** are generated for the default `completions,man`
+  feature set, matching the published archives.
+- **Windows tests**: `--exec` tests that depend on `sh` are Unix-only.
+- **URL errors** redact `user:password@` userinfo before echoing the URL.
 
 ## [0.4.3] - 2026-12-22
 
 ### Changed
 - **Flatten input is streamed.** The CLI no longer parses the whole document
   into a `serde_json::Value` before flattening: `gronx::stream::flatten_str`
-  drives the `serde_json` token stream, so peak memory is `O(depth)` instead of
-  scaling with the document. A 1M-item array now peaks at ~13 MiB (was
-  ~640 MiB). A validation pass runs first, so invalid input still produces no
-  partial output. Sorted objects buffer only their own entries (values kept as
-  borrowed `RawValue`), never the whole document. `parse_first_value`/`visit`
-  remain for API compatibility.
+  drives the `serde_json` token stream, so peak memory no longer scales with
+  the whole document. A 1M-item array now peaks at ~13 MiB (was ~640 MiB). A
+  validation pass runs first, so invalid input still produces no partial
+  output. Each object is buffered as its own entries (values kept as borrowed
+  `RawValue`) to preserve duplicate-key/ordering semantics, never the whole
+  document. `parse_first_value`/`visit` remain for API compatibility.
 
 ## [0.4.2] - 2026-12-22
 

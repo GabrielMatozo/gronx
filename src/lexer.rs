@@ -351,6 +351,15 @@ impl<'a> Lexer<'a> {
         if self.accept(";") {
             self.emit(TokenType::Semi);
         }
+        self.accept_run(" \t");
+        self.ignore();
+        if self.pos < self.input.len() {
+            // Trailing garbage after a complete value/statement (e.g.
+            // `json.a = true json.b = 2;`, `json.a = 1;;`, `json.a = 1; x`):
+            // reject instead of silently dropping it.
+            self.accept_run_func(|c| c != RUNE_ERROR);
+            self.emit(TokenType::Error);
+        }
         LexState::Stop
     }
 
@@ -507,6 +516,27 @@ mod tests {
         assert_eq!(types("json.a = faaa;").last(), Some(&TokenType::Error));
         assert_eq!(types("json.a = nu;").last(), Some(&TokenType::Error));
         assert_eq!(types("json.a = \"unclosed").last(), Some(&TokenType::Error));
+    }
+
+    #[test]
+    fn rejects_trailing_garbage_after_value() {
+        // No semicolon: garbage after a keyword/string value must not be dropped.
+        assert_eq!(
+            types("json.a = true false;").last(),
+            Some(&TokenType::Error)
+        );
+        assert_eq!(
+            types("json.a = true json.b = 2;").last(),
+            Some(&TokenType::Error)
+        );
+        assert_eq!(types("json.a = null x").last(), Some(&TokenType::Error));
+        assert_eq!(types("json.a = \"hi\" x").last(), Some(&TokenType::Error));
+        // Valid cases still parse.
+        assert_eq!(types("json.a = true"), [Bare, Dot, Bare, Equals, True]);
+        assert_eq!(
+            types("json.a = true;"),
+            [Bare, Dot, Bare, Equals, True, Semi]
+        );
     }
 
     #[test]

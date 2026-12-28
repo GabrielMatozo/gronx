@@ -7,7 +7,7 @@
 //! single and double quotes and backslash escapes (no shell dependency, so
 //! it works on any platform).
 
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 /// Splits a command line into words, respecting quotes and escapes.
 ///
@@ -134,7 +134,10 @@ impl ExecCommand {
         } else {
             cmd.args(&self.args).arg(line);
         }
+        // Do not inherit stdin: in stream/pipeline mode a child that reads
+        // stdin would consume gronx's input.
         let status = cmd
+            .stdin(Stdio::null())
             .status()
             .map_err(|e| format!("failed to execute '{}': {e}", self.program))?;
         if !status.success() {
@@ -151,6 +154,7 @@ impl ExecCommand {
 /// command has one, otherwise each line is passed as the final argument.
 ///
 /// The child's stdout/stderr are inherited (they go to the process's stdout).
+/// The child's stdin is `/dev/null` so it cannot consume gronx's input.
 /// If the command cannot be started or exits with a non-zero status, an
 /// error is returned.
 ///
@@ -266,6 +270,7 @@ mod tests {
         assert!(err.contains("line: line"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn splits_exec_with_args_and_quotes() {
         // Test --exec with complex command line
@@ -273,6 +278,7 @@ mod tests {
         assert!(result.is_ok());
     }
 
+    #[cfg(unix)]
     #[test]
     fn placeholder_substitutes_line_in_args() {
         // `{}` in the command receives the line; the line is NOT appended.
@@ -287,6 +293,7 @@ mod tests {
         std::fs::remove_file(&path).ok();
     }
 
+    #[cfg(unix)]
     #[test]
     fn without_placeholder_line_is_appended() {
         // No `{}`: the line arrives as the last argument ($1).

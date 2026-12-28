@@ -21,9 +21,37 @@ pub const MAX_UNGRON_DEPTH: usize = 512;
 /// Maximum numeric array index accepted when ungronning.
 ///
 /// `json[N]` with a huge `N` would attempt to allocate a `Vec` of `N + 1`
-/// elements (e.g. `json[100000000]` wants ~1.6 GB). We cap it to keep memory
-/// usage bounded (~16 MB for the largest allowed index).
+/// elements (e.g. `json[100000000]` wants ~1.6 GB). This caps a single index.
+/// It does not bound total memory by itself: repeated nested indices multiply
+/// (each level resizes its parent), so [`MAX_UNGRON_CELLS`] caps the product.
 pub const MAX_ARRAY_INDEX: usize = 1_000_000;
+
+/// Maximum total container slots/nodes the ungron builder may allocate.
+///
+/// A single index is capped by [`MAX_ARRAY_INDEX`], but nesting multiplies:
+/// `json[999999][999999]...` resizes an array at every level. This caps the
+/// total allocated slots across the document so hostile nesting fails with a
+/// clean error instead of exhausting memory / aborting the allocator.
+pub const MAX_UNGRON_CELLS: usize = 5_000_000;
+
+/// Tracks total container slots allocated while building one document, so
+/// nesting cannot multiply a single index cap into unbounded memory.
+#[derive(Debug, Default)]
+struct Budget {
+    cells: usize,
+}
+
+impl Budget {
+    fn charge(&mut self, cells: usize) -> Result<(), UngronError> {
+        self.cells = self.cells.saturating_add(cells);
+        if self.cells > MAX_UNGRON_CELLS {
+            return Err(fatal(format!(
+                "ungron output exceeds the maximum of {MAX_UNGRON_CELLS} allocated cells"
+            )));
+        }
+        Ok(())
+    }
+}
 
 /// Ungron error. Recoverable errors (blank lines, `--` from grep) cause the
 /// line to be ignored; fatal errors stop execution.
@@ -67,7 +95,11 @@ fn parse_statement(ts: &[Token]) -> Result<(Vec<PathKey>, Value), UngronError> {
             return Err(fatal("invalid statement"));
         }
     }
-    if ts.len() > 1 && !ts[ts.len() - 2].is_value() {
+    // The trailing `;` is optional, so a statement may end on its value.
+    // When it is present, the token before it must be the value.
+    if ts.last().is_some_and(|t| t.typ == TokenType::Semi)
+        && (ts.len() < 2 || !ts[ts.len() - 2].is_value())
+    {
         return Err(fatal("statement has no value"));
     }
 
@@ -127,9 +159,6 @@ fn parse_statement(ts: &[Token]) -> Result<(Vec<PathKey>, Value), UngronError> {
                         "array index {key} is too large (maximum is {MAX_ARRAY_INDEX})"
                     )));
                 }
-                let _ = key
-                    .checked_add(1)
-                    .ok_or_else(|| fatal("array index is too large (overflow)"))?;
                 keys.push(PathKey::Array(key));
                 ts = &ts[1..];
             }
@@ -140,6 +169,10 @@ fn parse_statement(ts: &[Token]) -> Result<(Vec<PathKey>, Value), UngronError> {
             _ if t.is_value() => {
                 let v: Value = serde_json::from_str(&t.text)
                     .map_err(|e| fatal(format!("invalid value `{}` ({e})", t.text)))?;
+                // Only path punctuation (the optional `;`) may follow a value.
+                if ts[1..].iter().any(|t| !t.is_punct()) {
+                    return Err(fatal("trailing tokens after value"));
+                }
                 return Ok((keys, v));
             }
             other => return Err(fatal(format!("unexpected token `{other:?}`"))),
@@ -147,22 +180,31 @@ fn parse_statement(ts: &[Token]) -> Result<(Vec<PathKey>, Value), UngronError> {
     }
 }
 
-fn fold_path(keys: impl DoubleEndedIterator<Item = PathKey>, mut value: Value) -> Value {
+fn fold_path(
+    keys: impl DoubleEndedIterator<Item = PathKey>,
+    mut value: Value,
+    budget: &mut Budget,
+) -> Result<Value, UngronError> {
+    // The leaf value may itself be a container (e.g. `--json --ungron` specs):
+    // charge its slots too, not just the path wrappers.
+    budget.charge(value_cells(&value))?;
     for k in keys.rev() {
         value = match k {
             PathKey::Object(key) => {
+                budget.charge(1)?;
                 let mut map = Map::new();
                 map.insert(key, value);
                 Value::Object(map)
             }
             PathKey::Array(index) => {
+                budget.charge(index + 1)?;
                 let mut out = vec![Value::Null; index + 1];
                 out[index] = value;
                 Value::Array(out)
             }
         };
     }
-    value
+    Ok(value)
 }
 
 /// Converts the tokens of one statement into a JSON structure.
@@ -178,7 +220,36 @@ fn fold_path(keys: impl DoubleEndedIterator<Item = PathKey>, mut value: Value) -
 /// any token is malformed.
 pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
     let (keys, value) = parse_statement(ts)?;
-    Ok(fold_path(keys.into_iter(), value))
+    let mut budget = Budget::default();
+    fold_path(keys.into_iter(), value, &mut budget)
+}
+
+/// Counts container slots in a JSON value so merge can charge the budget.
+/// Capped at `MAX_UNGRON_CELLS + 1` to avoid walking absurd trees.
+fn value_cells(v: &Value) -> usize {
+    fn walk(v: &Value, n: &mut usize) {
+        if *n > MAX_UNGRON_CELLS {
+            return;
+        }
+        match v {
+            Value::Array(a) => {
+                *n += a.len().max(1);
+                for x in a {
+                    walk(x, n);
+                }
+            }
+            Value::Object(m) => {
+                *n += m.len().max(1);
+                for (_, x) in m {
+                    walk(x, n);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut n = 0usize;
+    walk(v, &mut n);
+    n
 }
 
 /// Merges two JSON structures recursively in place (same semantics as
@@ -193,11 +264,17 @@ pub fn ungron_tokens(ts: &[Token]) -> Result<Value, UngronError> {
 /// or if attempting to merge incompatible types (object with non-object, or
 /// array with non-array).
 pub fn recursive_merge(mut a: Value, b: Value) -> Result<Value, UngronError> {
-    merge_in_place(&mut a, b, 0)?;
+    let mut budget = Budget::default();
+    merge_in_place(&mut a, b, 0, &mut budget)?;
     Ok(a)
 }
 
-fn merge_in_place(target: &mut Value, incoming: Value, depth: usize) -> Result<(), UngronError> {
+fn merge_in_place(
+    target: &mut Value,
+    incoming: Value,
+    depth: usize,
+    budget: &mut Budget,
+) -> Result<(), UngronError> {
     if depth > MAX_UNGRON_DEPTH {
         return Err(fatal(format!(
             "maximum ungron depth of {MAX_UNGRON_DEPTH} exceeded"
@@ -210,8 +287,9 @@ fn merge_in_place(target: &mut Value, incoming: Value, depth: usize) -> Result<(
             };
             for (k, vb) in b_map {
                 if let Some(va) = a_map.get_mut(&k) {
-                    merge_in_place(va, vb, depth + 1)?;
+                    merge_in_place(va, vb, depth + 1, budget)?;
                 } else {
+                    budget.charge(value_cells(&vb))?;
                     a_map.insert(k, vb);
                 }
             }
@@ -222,18 +300,21 @@ fn merge_in_place(target: &mut Value, incoming: Value, depth: usize) -> Result<(
                 return Err(fatal("cannot merge array with non-array"));
             };
             if b_arr.len() > a_arr.len() {
+                budget.charge(b_arr.len() - a_arr.len())?;
                 a_arr.resize(b_arr.len(), Value::Null);
             }
             for (k, vb) in b_arr.into_iter().enumerate() {
                 if a_arr[k].is_null() {
+                    budget.charge(value_cells(&vb))?;
                     a_arr[k] = vb;
                 } else if !vb.is_null() {
-                    merge_in_place(&mut a_arr[k], vb, depth + 1)?;
+                    merge_in_place(&mut a_arr[k], vb, depth + 1, budget)?;
                 }
             }
             Ok(())
         }
         _ => {
+            budget.charge(value_cells(&incoming))?;
             *target = incoming;
             Ok(())
         }
@@ -244,9 +325,10 @@ fn insert_path(
     root: &mut Option<Value>,
     keys: Vec<PathKey>,
     value: Value,
+    budget: &mut Budget,
 ) -> Result<(), UngronError> {
     if root.is_none() {
-        *root = Some(fold_path(keys.into_iter(), value));
+        *root = Some(fold_path(keys.into_iter(), value, budget)?);
         return Ok(());
     }
 
@@ -267,23 +349,25 @@ fn insert_path(
                         depth += 1;
                         last_was_array = false;
                     } else {
-                        map.insert(k, fold_path(iter, value));
+                        map.insert(k, fold_path(iter, value, budget)?);
                         return Ok(());
                     }
                 }
                 Value::Array(_) => return Err(fatal("cannot merge array with non-array")),
                 _ => {
-                    *node = fold_path(std::iter::once(PathKey::Object(k)).chain(iter), value);
-                    return Ok(());
+                    return Err(fatal(format!(
+                        "cannot merge object key `{k}` into a scalar value"
+                    )));
                 }
             },
             PathKey::Array(idx) => match node {
                 Value::Array(arr) => {
                     if idx >= arr.len() {
+                        budget.charge(idx + 1 - arr.len())?;
                         arr.resize(idx + 1, Value::Null);
                     }
                     if arr[idx].is_null() {
-                        arr[idx] = fold_path(iter, value);
+                        arr[idx] = fold_path(iter, value, budget)?;
                         return Ok(());
                     }
                     node = &mut arr[idx];
@@ -292,8 +376,9 @@ fn insert_path(
                 }
                 Value::Object(_) => return Err(fatal("cannot merge object with non-object")),
                 _ => {
-                    *node = fold_path(std::iter::once(PathKey::Array(idx)).chain(iter), value);
-                    return Ok(());
+                    return Err(fatal(format!(
+                        "cannot merge array index `{idx}` into a scalar value"
+                    )));
                 }
             },
         }
@@ -304,7 +389,7 @@ fn insert_path(
     if last_was_array && value.is_null() {
         return Ok(());
     }
-    merge_in_place(node, value, depth)
+    merge_in_place(node, value, depth, budget)
 }
 
 /// Incremental ungron builder that folds statements directly into one JSON tree
@@ -312,13 +397,17 @@ fn insert_path(
 #[derive(Debug, Default)]
 pub struct UngronBuilder {
     root: Option<Value>,
+    budget: Budget,
 }
 
 impl UngronBuilder {
     /// Creates an empty builder.
     #[must_use]
     pub fn new() -> Self {
-        Self { root: None }
+        Self {
+            root: None,
+            budget: Budget::default(),
+        }
     }
 
     /// Parses and inserts a single statement into the accumulated JSON tree.
@@ -330,7 +419,7 @@ impl UngronBuilder {
     /// merge incompatible types (object with non-object, or array with non-array).
     pub fn push(&mut self, s: &Statement) -> Result<(), UngronError> {
         match parse_statement(s) {
-            Ok((keys, value)) => insert_path(&mut self.root, keys, value),
+            Ok((keys, value)) => insert_path(&mut self.root, keys, value, &mut self.budget),
             Err(UngronError::Recoverable(_)) => Ok(()),
             Err(e) => Err(e),
         }
@@ -694,6 +783,42 @@ mod tests {
         // "json.. = 1;" produces an Error token at the end of the statement
         let ss = [statement_from_string("json.. = 1;")];
         assert!(to_interface(&ss).is_err());
+    }
+
+    #[test]
+    fn ungron_optional_semicolon_and_trailing_tokens() {
+        // The trailing `;` is optional: a line ending on its value parses.
+        assert_eq!(ungron_str("json.a = 1"), "{\n  \"a\": 1\n}");
+        assert_eq!(ungron_str("json.a = 1;"), "{\n  \"a\": 1\n}");
+        // A second value after the first is rejected instead of silently
+        // dropped. The lexer stops at the first value, so build the tokens.
+        let ss = [Statement::from(vec![
+            Token::new("json", TokenType::Bare),
+            Token::new(".", TokenType::Dot),
+            Token::new("a", TokenType::Bare),
+            Token::new("=", TokenType::Equals),
+            Token::new("true", TokenType::True),
+            Token::new("false", TokenType::False),
+            Token::new(";", TokenType::Semi),
+        ])];
+        let err = to_interface(&ss).unwrap_err();
+        assert!(
+            err.to_string().contains("trailing tokens after value"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn ungron_charges_a_document_wide_cell_budget() {
+        // Each nested index multiplies the parent's length; the per-index cap
+        // alone would let this allocate gigabytes.
+        let line = format!("json{} = 1;", "[999999]".repeat(12));
+        let ss = [statement_from_string(&line)];
+        let err = to_interface(&ss).unwrap_err();
+        assert!(
+            err.to_string().contains("allocated cells"),
+            "expected a budget error, got {err}"
+        );
     }
 
     #[test]
@@ -1326,13 +1451,15 @@ mod tests {
             .to_string()
             .contains("cannot merge array with non-array"));
 
-        // Scalar overwritten by nested path
-        let v = to_interface(&[
-            statement_from_string("json.a = 1;"),
-            statement_from_string("json.a.b = 2;"),
-        ])
-        .unwrap();
-        assert_eq!(v["a"]["b"], 2);
+        // A scalar and a container on the same path conflict, in either order.
+        for (first, second) in [
+            ("json.a = 1;", "json.a.b = 2;"),
+            ("json.a.b = 2;", "json.a = 1;"),
+        ] {
+            let err = to_interface(&[statement_from_string(first), statement_from_string(second)])
+                .unwrap_err();
+            assert!(err.to_string().contains("cannot merge"), "{err}");
+        }
 
         // Empty containers after children preserve accumulated children
         let v_obj = to_interface(&[
