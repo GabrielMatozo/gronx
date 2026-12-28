@@ -168,14 +168,14 @@ Linux (musl), macOS, and Windows via GitHub Releases.
 | crates.io | `cargo install gronx --locked` | ✅ works now |
 | cargo-binstall | `cargo binstall gronx` | ✅ via prebuilt release assets; on glibc Linux (x86_64/aarch64) the `gnu` target is overridden to the static musl asset |
 | Prebuilt binaries | [Releases — latest](https://github.com/GabrielMatozo/gronx/releases/latest) | ✅ Linux (musl)/macOS/Windows archives, default + `-with-url` |
-| Nix flake | `nix run github:GabrielMatozo/gronx` | ✅ flake at repo root |
+| Nix flake | `nix run github:GabrielMatozo/gronx` (or pin a tag: `.../gronx/v0.4.5`) | ✅ flake at repo root |
 | Homebrew / Linuxbrew | `brew tap GabrielMatozo/gronx && brew install gronx` | ✅ tap published (`packaging/homebrew/gronx.rb`) |
 | Arch (AUR) | `makepkg -si` in `packaging/aur/` | 📦 PKGBUILD in repo; AUR publication pending (registration was temporarily closed) |
 
 </details>
 
-Packaging files live in [`packaging/`](packaging/) and `flake.nix` (both
-excluded from the published crate); after a new tag and crates.io publish,
+Packaging files live in [`packaging/`](packaging/), `flake.nix` and
+`flake.lock` (all excluded from the published crate); after a new tag and crates.io publish,
 refresh versions and hashes with `scripts/update-packaging.sh <version>` — the
 script validates `<version>` format and resets the Arch `pkgrel`.
 

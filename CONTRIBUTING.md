@@ -161,9 +161,9 @@ Maintainer-only. Follow this order (version tag first, publish second):
    the Arch `pkgrel`. Regenerate `packaging/aur/.SRCINFO` with
    `makepkg --printsrcinfo > packaging/aur/.SRCINFO`, copy
    `packaging/homebrew/gronx.rb` to `Formula/gronx.rb` in the
-   `GabrielMatozo/homebrew-gronx` tap, and commit/push both. `packaging/`
-   and `flake.nix` are excluded from the published crate, so this step can
-   happen after `cargo publish` without leaving stale files on crates.io.
+   `GabrielMatozo/homebrew-gronx` tap, and commit/push both. `packaging/`,
+   `flake.nix` and `flake.lock` are excluded from the published crate, so this
+   step can happen after `cargo publish` without leaving stale files on crates.io.
    Use `X.Y.Z` (e.g. `0.4.2`) as the argument — no `v` prefix.
 6. **Smoke-check the release**: `gronx --version`, `gronx --generate-completion bash`,
    `cargo binstall gronx --no-compile` (or curl the rendered binstall URL),
