@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="gronx">
+  <defs>
+    <linearGradient id="rust" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff6b35"/>
+      <stop offset="1" stop-color="#c54a2b"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Paleta do readme-hero: fundo #f4efe6, cartão #fffdf7, ink #171412, rust #c54a2b -->
+  <rect width="512" height="512" rx="96" fill="#f4efe6"/>
+  <rect x="20" y="20" width="472" height="472" rx="78" fill="#fffdf7" stroke="#171412" stroke-opacity="0.10" stroke-width="4"/>
+
+  <!-- Chaves ao redor do wordmark, como no gronx-logo.svg -->
+  <g fill="none" stroke="url(#rust)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" opacity="0.5">
+    <path d="M 112 204 Q 86 204 86 268 Q 86 332 112 332"/>
+    <path d="M 400 204 Q 426 204 426 268 Q 426 332 400 332"/>
+  </g>
+
+  <text x="256" y="296"
+        font-family="'DejaVu Sans', 'Liberation Sans', Arial, sans-serif"
+        font-size="100"
+        font-weight="700"
+        fill="#c54a2b"
+        text-anchor="middle">gronx</text>
+
+  <!-- Linhas achatadas: JSON virando grep -->
+  <g fill="#171412">
+    <rect x="166" y="348" width="180" height="10" rx="5"/>
+    <rect x="196" y="372" width="120" height="10" rx="5" opacity="0.55"/>
+  </g>
+</svg>
