@@ -11,7 +11,7 @@ repository = "https://github.com/GabrielMatozo/gronx"
 documentation = "https://docs.rs/gronx"
 keywords = ["json", "cli", "gron", "grep", "flatten"]
 categories = ["command-line-utilities", "development-tools", "text-processing"]
-exclude = [".github/", "assets/", "packaging/", "flake.nix"]
+exclude = [".github/", "assets/", "packaging/", "flake.nix", "flake.lock"]
 
 [dependencies]
 serde = "1"

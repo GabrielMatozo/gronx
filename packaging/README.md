@@ -11,9 +11,9 @@ The script fetches the new GitHub tag tarball and crates.io `.crate`, computes
 both SHA-256 digests, and rewrites the version/hash fields in all three files
 below (plus `flake.nix` and `packaging/aur/.SRCINFO`). It validates the
 `<version>` format and **resets the Arch `pkgrel`**. Always run it *after*
-pushing the tag and publishing to crates.io. `packaging/` and `flake.nix` are
-excluded from the published crate, so the `.crate` never carries stale
-packaging metadata.
+pushing the tag and publishing to crates.io. `packaging/`, `flake.nix` and
+`flake.lock` are excluded from the published crate, so the `.crate` never
+carries stale packaging metadata.
 
 All three package builds enable `completions,man`, matching the release
 archives, so the shipped completion scripts and man page describe flags the
@@ -63,14 +63,14 @@ $ nix run github:GabrielMatozo/gronx
 $ nix build github:GabrielMatozo/gronx
 ```
 
+These commands track the default branch (rolling). To pin a release, append
+the tag: `nix run github:GabrielMatozo/gronx/v0.4.5`.
+
 It can also be consumed as an overlay from another flake via
 `inputs.gronx.url = "github:GabrielMatozo/gronx";` and
 `gronx.packages.${system}.default`.
 
-**Status: flake ready; nixpkgs PR #605067 open** (update to 0.4.1/0.4.2
-post-release).
+**Status: flake ready at 0.4.5; nixpkgs PR #605067 open**.
 
-`flake.nix` pins `nixpkgs` to a specific revision for reproducibility. A
-`flake.lock` is not committed yet: generate it with `nix flake lock` on a
-machine with Nix before publishing, and commit the result so `nix run` is
-fully reproducible.
+`flake.nix` pins `nixpkgs` to a specific revision and `flake.lock` is
+committed, so `nix run` and `nix build` are fully reproducible.

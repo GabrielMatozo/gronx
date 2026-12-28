@@ -1,1 +1,17 @@
 /target
+
+# Secrets / credentials
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.sqlite
+*.db
+credentials.json
+auth.json
+secrets.*
+service.json
