@@ -11,6 +11,11 @@
   <img src="https://img.shields.io/crates/l/gronx?style=flat-square&color=blue" alt="License" />
   <img src="https://img.shields.io/badge/MSRV-1.88%2B-orange?style=flat-square" alt="MSRV" />
 </p>
+<div align="center">
+  
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/gronx/)
+
+</div>
 
 <p align="center">
     <img src="assets/readme-hero.png" width="100%" alt="gronx turns JSON into searchable lines: nested JSON on the left, greppable assignments on the right" />
