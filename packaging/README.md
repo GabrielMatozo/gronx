@@ -67,8 +67,7 @@ It can also be consumed as an overlay from another flake via
 `inputs.gronx.url = "github:GabrielMatozo/gronx";` and
 `gronx.packages.${system}.default`.
 
-**Status: flake ready; nixpkgs PR #605067 open** (update to 0.4.1/0.4.2
-post-release).
+**Status: flake ready at 0.4.5; nixpkgs PR #605067 open**.
 
 `flake.nix` pins `nixpkgs` to a specific revision for reproducibility. A
 `flake.lock` is not committed yet: generate it with `nix flake lock` on a
