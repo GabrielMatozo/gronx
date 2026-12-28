@@ -13,6 +13,10 @@
 </p>
 
 <p align="center">
+    <img src="assets/readme-hero.png" width="100%" alt="gronx turns JSON into searchable lines: nested JSON on the left, greppable assignments on the right" />
+</p>
+
+<p align="center">
   <strong>Make JSON greppable.</strong> 🚀
 </p>
 
